@@ -1805,6 +1805,8 @@ private:
     bool _render_orient_menu(float left, float right, float bottom, float top);
     void _render_arrange_menu(float left, float right, float bottom, float top);
     void _render_3d_navigator();
+    // A badge above each object of the current plate that has its own settings (object, part or layer range).
+    void _render_override_badges();
 
     void _update_volumes_hover_state();
 

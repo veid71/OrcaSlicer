@@ -1409,6 +1409,94 @@ const Point GLCanvas3D::Mouse::Drag::Invalid_2D_Point(INT_MAX, INT_MAX);
 const Vec3d GLCanvas3D::Mouse::Drag::Invalid_3D_Point(DBL_MAX, DBL_MAX, DBL_MAX);
 const int GLCanvas3D::Mouse::Drag::MoveThresholdPx = 5;
 
+void GLCanvas3D::_render_override_badges()
+{
+    if (m_model == nullptr || this != wxGetApp().plater()->get_view3D_canvas3D() || m_gizmos.is_running() ||
+        wxGetApp().app_config->get("show_override_badges") == "0")
+        return;
+    PartPlate* cur_plate = wxGetApp().plater()->get_partplate_list().get_curr_plate();
+    if (cur_plate == nullptr)
+        return;
+
+    // Per instance: the top of its box, where the badge sits clear of the centred name label.
+    struct Badge
+    {
+        int           obj_idx;
+        int           inst_idx;
+        BoundingBoxf3 box;
+    };
+    std::vector<Badge> badges;
+    for (const GLVolume* volume : m_volumes.volumes) {
+        const int obj_idx = volume->object_idx();
+        if (obj_idx < 0 || obj_idx >= int(m_model->objects.size()) || volume->is_modifier || volume->is_wipe_tower)
+            continue;
+        const int          inst_idx = volume->instance_idx();
+        const ModelObject* object   = m_model->objects[obj_idx];
+        if (!cur_plate->contain_instance(obj_idx, inst_idx))
+            continue;
+        const bool has_overrides = !object->config.empty() || !object->layer_config_ranges.empty() ||
+                                   std::any_of(object->volumes.begin(), object->volumes.end(), [](const ModelVolume* v) { return !v->config.empty(); });
+        if (!has_overrides)
+            continue;
+        auto it = std::find_if(badges.begin(), badges.end(), [obj_idx, inst_idx](const Badge& b) { return b.obj_idx == obj_idx && b.inst_idx == inst_idx; });
+        if (it == badges.end())
+            badges.push_back({obj_idx, inst_idx, volume->transformed_bounding_box()});
+        else
+            it->box.merge(volume->transformed_bounding_box());
+    }
+    if (badges.empty())
+        return;
+
+    const Camera&             camera          = wxGetApp().plater()->get_camera();
+    const Transform3d         world_to_screen = camera.get_projection_matrix() * camera.get_view_matrix();
+    const std::array<int, 4>& viewport        = camera.get_viewport();
+    ImGuiWrapper&             imgui           = *wxGetApp().imgui();
+    for (const Badge& badge : badges) {
+        const ModelObject* object = m_model->objects[badge.obj_idx];
+        const Vec3d        top(badge.box.center().x(), badge.box.center().y(), badge.box.max.z());
+        const Vec3d        ndc = world_to_screen * top;
+        const float        scale = camera.get_type() == Camera::EType::Perspective ? 0.001f : 1.f;
+        const float        x     = (0.5f + scale * 0.5f * float(ndc(0))) * viewport[2];
+        const float        y     = (0.5f - scale * 0.5f * float(ndc(1))) * viewport[3];
+        if (x < 0.f || viewport[2] < x || y < 0.f || viewport[3] < y)
+            continue;
+
+        size_t count = object->config.keys().size();
+        for (const ModelVolume* v : object->volumes)
+            count += v->config.keys().size();
+        for (const auto& range : object->layer_config_ranges)
+            count += range.second.keys().size();
+
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 4.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+        ImGui::PushStyleColor(ImGuiCol_Border, ImGuiWrapper::COL_ORANGE_LIGHT);
+        imgui.set_next_window_pos(x, y, ImGuiCond_Always, 0.5f, 1.2f);
+        imgui.begin("override_badge_" + std::to_string(badge.obj_idx) + "_" + std::to_string(badge.inst_idx),
+                    ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoFocusOnAppearing);
+        ImGuiWrapper::text_colored(ImGuiWrapper::COL_ORANGE_LIGHT,
+                                   into_u8(format_wxstr(_L_PLURAL("%1% custom setting", "%1% custom settings", count), count)));
+        if (ImGui::IsWindowHovered()) {
+            std::string list;
+            auto add_keys = [&list](const ModelConfig& config, const std::string& prefix) {
+                for (const std::string& key : config.keys()) {
+                    const ConfigOptionDef* def = print_config_def.get(key);
+                    list += prefix + (def != nullptr && !def->label.empty() ? _u8L(def->label.c_str()) : key) + ": " + config.opt_serialize(key) + "\n";
+                }
+            };
+            add_keys(object->config, "");
+            for (const ModelVolume* v : object->volumes)
+                add_keys(v->config, v->name + ": ");
+            for (const auto& range : object->layer_config_ranges)
+                add_keys(range.second, format(_u8L("Layers %1%-%2% mm"), range.first.first, range.first.second) + ": ");
+            list += "\n" + _u8L("Select the object to see or reset these in its settings.");
+            imgui.tooltip(list, ImGui::GetFontSize() * 30.f);
+        }
+        imgui.end();
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar(2);
+    }
+}
+
 void GLCanvas3D::Labels::render(const std::vector<const ModelInstance*>& sorted_instances) const
 {
     if (!m_enabled || !is_shown() || m_canvas.get_gizmos_manager().is_running())
@@ -11265,6 +11353,7 @@ void GLCanvas3D::_render_overlays()
     }
     m_labels.render(sorted_instances);
     m_center_of_mass.render_details(*this);
+    _render_override_badges();
 
     _render_3d_navigator();
 

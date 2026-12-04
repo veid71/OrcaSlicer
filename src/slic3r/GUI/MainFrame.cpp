@@ -3765,6 +3765,16 @@ void MainFrame::init_menubar_as_editor()
             [this]() { return m_plater->is_view3D_shown(); }, [this]() { return m_plater->are_view3D_labels_shown(); }, this);
         m_shortcut_menu_items.push_back({ show_labels, Shortcut::ShowLabels, _L("Show &Labels"), true });
 
+        append_menu_check_item(viewMenu, wxID_ANY, _L("Show Custom Settings Badges"),
+            _L("Mark objects that have their own settings, which override the process settings, in the 3D scene."),
+            [this](wxCommandEvent&) {
+                AppConfig* config = wxGetApp().app_config;
+                config->set("show_override_badges", config->get("show_override_badges") == "0" ? "1" : "0");
+                m_plater->get_current_canvas3D()->post_event(SimpleEvent(wxEVT_PAINT));
+            }, this,
+            [this]() { return m_plater->is_view3D_shown(); },
+            []() { return wxGetApp().app_config->get("show_override_badges") != "0"; }, this);
+
         wxMenuItem* show_collision_volumes = append_menu_check_item(
             viewMenu, wxID_ANY, shortcut_label(_L("Show all collision volumes"), Shortcut::ShowCollisionVolumes, true),
             _L("Show the full height of every configured collision volume, including on an empty bed."),
