@@ -12,7 +12,8 @@ on:
 
 concurrency:
   group: fork-windows-${{ github.ref }}
-  cancel-in-progress: true
+  # Queue rather than cancel: a cancelled run loses a deps build in progress.
+  cancel-in-progress: false
 
 jobs:
   build_windows:
