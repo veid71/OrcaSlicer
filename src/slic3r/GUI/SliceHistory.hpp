@@ -1,0 +1,106 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <ctime>
+#include <deque>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "libslic3r/PrintConfig.hpp"
+
+namespace Slic3r {
+
+class Model;
+class Print;
+class PresetBundle;
+struct GCodeProcessorResult;
+
+namespace GUI {
+
+class ImGuiWrapper;
+
+// Everything the user can edit that decides how a plate slices: the selected presets with their
+// unsaved edits, and the per-object and per-part overrides. Restoring it puts the settings back
+// without touching the model's geometry or placement.
+struct SliceSettingsSnapshot
+{
+    struct Collection
+    {
+        std::string        selected;
+        DynamicPrintConfig edited;
+    };
+    Collection                          prints, filaments, printers;
+    std::vector<std::string>            filament_presets;
+    DynamicPrintConfig                  project_config;
+    // Keyed by ObjectID, which stays stable while the object exists.
+    std::map<size_t, DynamicPrintConfig> object_configs;
+    std::map<size_t, DynamicPrintConfig> volume_configs;
+    std::map<size_t, std::string>        object_names;
+};
+
+// One finished slice of one plate.
+struct SliceRecord
+{
+    uint64_t              seq{0};
+    int                   plate{0};
+    std::time_t           when{0};
+    double                time_s{0.};
+    double                weight_g{0.};
+    double                length_mm{0.};
+    double                cost{0.};
+    // The config the print ran with, for listing what changed between two slices.
+    DynamicPrintConfig    full_config;
+    SliceSettingsSnapshot settings;
+};
+
+// One line of a settings comparison: "Wall loops: 2 -> 3".
+struct SettingChange
+{
+    std::string key;
+    std::string label;
+    std::string from;
+    std::string to;
+};
+
+// The slices of the open project, oldest first, and for each plate the slice that later slices
+// are compared against (the "original"). The first slice of a plate becomes its original until the
+// user picks another one.
+class SliceHistory
+{
+public:
+    static constexpr size_t kMaxRecords = 30;
+
+    // Adds a finished slice. Returns false when it repeats the plate's latest slice (same settings
+    // and same results), which happens when a plate that is already sliced is reported again.
+    bool record(int plate, const Print &print, const GCodeProcessorResult &result, const PresetBundle &presets, const Model &model);
+    void clear();
+
+    const std::deque<SliceRecord> &records() const { return m_records; }
+    const SliceRecord             *find(uint64_t seq) const;
+    const SliceRecord             *latest(int plate) const;
+    const SliceRecord             *original(int plate) const;
+    void                           set_original(int plate, uint64_t seq);
+
+    // What differs between two slices' settings, global settings first, then per-object overrides.
+    static std::vector<SettingChange> changed_settings(const SliceRecord &from, const SliceRecord &to);
+    static bool                       same_settings(const SliceRecord &a, const SliceRecord &b);
+
+private:
+    void trim();
+
+    std::deque<SliceRecord> m_records;
+    std::map<int, uint64_t> m_originals;
+    uint64_t                m_next_seq{1};
+};
+
+// Puts the settings of a recorded slice back into the presets, the sidebar and the objects.
+// Objects deleted since the slice are skipped, and presets deleted since leave that part as it is;
+// both are reported in `problems`. Returns false if nothing could be restored.
+bool restore_slice_settings(const SliceRecord &record, std::vector<std::string> &problems);
+
+// The "Compared to original" and "Slice history" sections of the G-code preview legend.
+void render_slice_history_legend(ImGuiWrapper &imgui, float window_padding);
+
+}} // namespace Slic3r::GUI

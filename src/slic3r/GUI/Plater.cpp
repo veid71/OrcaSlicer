@@ -1,4 +1,5 @@
 #include "Plater.hpp"
+#include "SliceHistory.hpp"
 #include "LazyPage.hpp"
 #include "../Utils/NetworkAgent.hpp"
 #include "IPrinterAgent.hpp"
@@ -7392,6 +7393,7 @@ struct Plater::priv
     uint64_t                      export_seq {0};
     uint64_t                      slice_cancel_seq {0};
     std::deque<Plater::SliceRun>  slice_runs;
+    SliceHistory                  slice_history;
     std::deque<Plater::ExportRun> export_runs;
     std::deque<uint64_t>          interrupted_slice_requests;
     // Set while a slice request, or Slice All moving to its next plate, validates and starts its
@@ -11325,6 +11327,7 @@ void Plater::priv::reset(bool apply_presets_change, bool reload_presets)
         ctx.code = Slic3r::LifecycleEvtCode::Ok;
         Slic3r::fire_lifecycle_event(Slic3r::LifecycleEvent::ProjectClosed, ctx);
     }
+    slice_history.clear();
     // A new project must not inherit the previous project's published selection (Feature A/B).
     m_has_pending_published   = false;
     m_pending_published_keys.clear();
@@ -14066,6 +14069,13 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
         const bool slice_valid = evt.success() ||
                                  (evt.export_failed() && printer_technology == ptFFF && this->background_process.finished());
         this->background_process.get_current_plate()->update_slice_result_valid_state(slice_valid);
+        if (evt.success() && printer_technology == ptFFF) {
+            PartPlate*            plate  = this->background_process.get_current_plate();
+            const Print*          print  = this->background_process.fff_print();
+            GCodeProcessorResult* result = plate->get_slice_result();
+            if (print != nullptr && result != nullptr)
+                slice_history.record(plate->get_index(), *print, *result, *wxGetApp().preset_bundle, model);
+        }
     }
 
     //BBS: update the action button according to the current plate's status
@@ -24738,6 +24748,8 @@ std::string Plater::plate_validation_error(int plate) const
     const std::string& error = p->delayed_error_message.empty() ? p->last_validation_error : p->delayed_error_message;
     return error.empty() ? std::string("The plate cannot be sliced as configured") : error;
 }
+
+SliceHistory& Plater::slice_history() { return p->slice_history; }
 
 std::optional<Plater::SliceRun> Plater::slice_run(uint64_t seq) const
 {

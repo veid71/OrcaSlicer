@@ -1,5 +1,6 @@
 #include "libslic3r/libslic3r.h"
 #include "GCodeViewer.hpp"
+#include "SliceHistory.hpp"
 
 #include "libslic3r/BuildVolume.hpp"
 #include "libslic3r/Print.hpp"
@@ -6281,6 +6282,9 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     }
     default : { assert(false); break; }
     }
+
+    if (wxGetApp().is_editor())
+        render_slice_history_legend(imgui, window_padding);
 
     if (m_viewer.get_view_type() == libvgcode::EViewType::ColorPrint) {
         ImGui::Spacing();

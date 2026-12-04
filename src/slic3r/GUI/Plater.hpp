@@ -85,6 +85,7 @@ class Print;
 class SLAPrint;
 //BBS: add partplatelist and SlicingStatusEvent
 class PartPlateList;
+class SliceHistory;
 class SlicingStatusEvent;
 class BackgroundSlicingProcess;
 enum SLAPrintObjectStep : unsigned int;
@@ -1087,6 +1088,8 @@ public:
     bool                     slice_request_interrupted(uint64_t request_seq) const;
     uint64_t                 slice_run_seq() const;
     std::optional<SliceRun>  slice_run(uint64_t seq) const;
+    // Finished slices of the open project, for comparing with the original and restoring settings.
+    SliceHistory&            slice_history();
     uint64_t                 export_seq() const;
     std::optional<ExportRun> export_run(uint64_t seq) const;
     // Counts cancel_slicing() calls, so a caller that has yet to request its slice can tell that a
