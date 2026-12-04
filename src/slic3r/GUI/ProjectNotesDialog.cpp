@@ -77,9 +77,14 @@ void show_project_notes_notification(const std::string &notes)
     if (plater == nullptr)
         return;
     constexpr size_t kPreview = 120;
-    std::string      preview  = notes.substr(0, notes.find('\n'));
-    if (preview.size() > kPreview)
-        preview = preview.substr(0, kPreview) + "...";
+    std::string      preview  = notes.substr(0, notes.find_first_of("\r\n"));
+    if (preview.size() > kPreview) {
+        // Back to the start of a UTF-8 character, so the cut does not split one.
+        size_t cut = kPreview;
+        while (cut > 0 && (static_cast<unsigned char>(preview[cut]) & 0xC0) == 0x80)
+            --cut;
+        preview = preview.substr(0, cut) + "...";
+    }
     plater->get_notification_manager()->push_notification(NotificationType::CustomNotification,
                                                           NotificationManager::NotificationLevel::RegularNotificationLevel,
                                                           format(_u8L("This project has notes: %1%"), preview), _u8L("Open notes"),

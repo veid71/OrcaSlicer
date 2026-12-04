@@ -109,14 +109,21 @@ bool save_log(const json &log)
     }
 }
 
-// The settings that differ from the presets' system parents, with the values the plate was sliced with.
+// The settings the plate was sliced with that differ from the selected presets' system parents. Compared
+// with the sliced config itself, so edits made after slicing do not show up as what was printed.
 json changed_settings(const PresetBundle &bundle, const DynamicPrintConfig &sliced)
 {
     json out = json::object();
     auto add = [&out, &sliced](const PresetCollection &presets) {
-        for (const std::string &key : presets.current_different_from_parent_options())
-            if (const ConfigOption *opt = sliced.option(key))
-                out[key] = opt->serialize();
+        const Preset *parent = presets.get_selected_preset_parent();
+        if (parent == nullptr)
+            return;
+        for (const std::string &key : parent->config.keys()) {
+            const ConfigOption *was = parent->config.option(key);
+            const ConfigOption *now = sliced.option(key);
+            if (was != nullptr && now != nullptr && !(*was == *now))
+                out[key] = now->serialize();
+        }
     };
     add(bundle.printers);
     add(bundle.prints);
@@ -254,7 +261,7 @@ std::string format_entry(const json &e)
     }
     if (e.contains("print_time_s") && e["print_time_s"].is_number())
         text += "\n    " + _u8L("Time") + ": " + short_time(get_time_dhms(e["print_time_s"].get<float>())) + "   " +
-                (e.contains("weight_g") ? format("%.1f g", e["weight_g"].get<double>()) : std::string());
+                (e.contains("weight_g") && e["weight_g"].is_number() ? format("%.1f g", e["weight_g"].get<double>()) : std::string());
     const std::string notes = e.value("notes", std::string());
     if (!notes.empty())
         text += "\n    " + _u8L("Notes") + ": " + notes;
@@ -288,9 +295,16 @@ public:
 
         const json  log = load_log();
         std::string text;
-        for (auto it = log.rbegin(); it != log.rend(); ++it)
-            if (it->is_object())
+        for (auto it = log.rbegin(); it != log.rend(); ++it) {
+            if (!it->is_object())
+                continue;
+            try {
                 text += format_entry(*it) + "\n\n";
+            } catch (const std::exception &) {
+                // An entry edited by hand or written with a NaN (stored as null) is skipped, not fatal.
+                text += _u8L("(An entry of the log could not be read.)") + "\n\n";
+            }
+        }
         if (text.empty())
             text = _u8L("Nothing logged yet. Use \"Log print result\" in the preview after a print.");
         m_text = new wxTextCtrl(this, wxID_ANY, from_u8(text), wxDefaultPosition, wxSize(FromDIP(640), FromDIP(420)),

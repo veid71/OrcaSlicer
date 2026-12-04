@@ -1473,6 +1473,9 @@ void GLCanvas3D::_render_override_badges()
         imgui.set_next_window_pos(x, y, ImGuiCond_Always, 0.5f, 1.2f);
         imgui.begin("override_badge_" + std::to_string(badge.obj_idx) + "_" + std::to_string(badge.inst_idx),
                     ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoFocusOnAppearing);
+        // An auto-resizing window is hidden on its first frame while ImGui measures it.
+        if (ImGui::IsWindowAppearing())
+            imgui.set_requires_extra_frame();
         ImGuiWrapper::text_colored(ImGuiWrapper::COL_ORANGE_LIGHT,
                                    into_u8(format_wxstr(_L_PLURAL("%1% custom setting", "%1% custom settings", count), count)));
         if (ImGui::IsWindowHovered()) {

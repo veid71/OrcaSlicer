@@ -37,7 +37,7 @@ const std::set<std::string> &ignored_keys()
     return keys;
 }
 
-SliceSettingsSnapshot capture_settings(const PresetBundle &presets, const Model &model)
+SliceSettingsSnapshot capture_settings(const PresetBundle &presets, const Model &model, const DynamicPrintConfig &plate_config)
 {
     auto capture = [](const PresetCollection &collection, SliceSettingsSnapshot::Collection &out) {
         out.selected = collection.get_selected_preset_name();
@@ -54,7 +54,10 @@ SliceSettingsSnapshot capture_settings(const PresetBundle &presets, const Model 
         snap.object_configs[object->id().id] = object->config.get();
         for (const ModelVolume *volume : object->volumes)
             snap.volume_configs[volume->id().id] = volume->config.get();
+        for (const auto &[range, config] : object->layer_config_ranges)
+            snap.layer_range_configs[object->id().id][range] = config.get();
     }
+    snap.plate_config = plate_config;
     return snap;
 }
 
@@ -125,7 +128,8 @@ bool same_global_settings(const DynamicPrintConfig &a, const DynamicPrintConfig 
 
 } // namespace
 
-bool SliceHistory::record(int plate, const Print &print, const GCodeProcessorResult &result, const PresetBundle &presets, const Model &model)
+bool SliceHistory::record(size_t plate, const DynamicPrintConfig &plate_config, const Print &print, const GCodeProcessorResult &result,
+                          const PresetBundle &presets, const Model &model)
 {
     SliceRecord rec;
     rec.plate     = plate;
@@ -136,7 +140,7 @@ bool SliceHistory::record(int plate, const Print &print, const GCodeProcessorRes
     rec.length_mm   = ps.total_used_filament;
     rec.cost        = ps.total_cost;
     rec.full_config = print.full_print_config();
-    rec.settings    = capture_settings(presets, model);
+    rec.settings    = capture_settings(presets, model, plate_config);
 
     if (const SliceRecord *last = latest(plate);
         last != nullptr && same_settings(*last, rec) && std::abs(last->time_s - rec.time_s) < 1. && std::abs(last->weight_g - rec.weight_g) < 0.01)
@@ -176,19 +180,19 @@ const SliceRecord *SliceHistory::find(uint64_t seq) const
     return it == m_records.end() ? nullptr : &*it;
 }
 
-const SliceRecord *SliceHistory::latest(int plate) const
+const SliceRecord *SliceHistory::latest(size_t plate) const
 {
     auto it = std::find_if(m_records.rbegin(), m_records.rend(), [plate](const SliceRecord &r) { return r.plate == plate; });
     return it == m_records.rend() ? nullptr : &*it;
 }
 
-const SliceRecord *SliceHistory::original(int plate) const
+const SliceRecord *SliceHistory::original(size_t plate) const
 {
     auto it = m_originals.find(plate);
     return it == m_originals.end() ? nullptr : find(it->second);
 }
 
-void SliceHistory::set_original(int plate, uint64_t seq)
+void SliceHistory::set_original(size_t plate, uint64_t seq)
 {
     if (const SliceRecord *rec = find(seq); rec != nullptr && rec->plate == plate)
         m_originals[plate] = seq;
@@ -197,7 +201,8 @@ void SliceHistory::set_original(int plate, uint64_t seq)
 bool SliceHistory::same_settings(const SliceRecord &a, const SliceRecord &b)
 {
     return same_global_settings(a.full_config, b.full_config) && same_objects(a.settings.object_configs, b.settings.object_configs) &&
-           same_objects(a.settings.volume_configs, b.settings.volume_configs);
+           same_objects(a.settings.volume_configs, b.settings.volume_configs) &&
+           a.settings.layer_range_configs == b.settings.layer_range_configs;
 }
 
 std::vector<SettingChange> SliceHistory::changed_settings(const SliceRecord &from, const SliceRecord &to)
@@ -210,6 +215,22 @@ std::vector<SettingChange> SliceHistory::changed_settings(const SliceRecord &fro
             continue;
         auto name = to.settings.object_names.find(id);
         add_config_changes(config, it->second, (name != to.settings.object_names.end() ? name->second : std::string("?")) + ": ", out);
+    }
+    // Height range modifiers of objects both slices have, range by range.
+    for (const auto &[id, from_ranges] : from.settings.layer_range_configs) {
+        auto to_ranges = to.settings.layer_range_configs.find(id);
+        if (to_ranges == to.settings.layer_range_configs.end())
+            continue;
+        auto              name   = to.settings.object_names.find(id);
+        const std::string object = name != to.settings.object_names.end() ? name->second : std::string("?");
+        for (const auto &[range, config] : from_ranges) {
+            auto other = to_ranges->second.find(range);
+            const std::string prefix = format("%1% %2%-%3% mm: ", object, range.first, range.second);
+            add_config_changes(config, other != to_ranges->second.end() ? other->second : DynamicPrintConfig(), prefix, out);
+        }
+        for (const auto &[range, config] : to_ranges->second)
+            if (from_ranges.find(range) == from_ranges.end())
+                add_config_changes(DynamicPrintConfig(), config, format("%1% %2%-%3% mm: ", object, range.first, range.second), out);
     }
     return out;
 }
@@ -256,6 +277,13 @@ bool restore_slice_settings(const SliceRecord &record, std::vector<std::string> 
         }
         ModelObject *object = *it;
         object->config.assign_config(config);
+        if (auto ranges = snap.layer_range_configs.find(id); ranges != snap.layer_range_configs.end()) {
+            t_layer_config_ranges restored;
+            for (const auto &[range, range_config] : ranges->second)
+                restored[range].assign_config(range_config);
+            object->layer_config_ranges = std::move(restored);
+        } else
+            object->layer_config_ranges.clear();
         for (ModelVolume *volume : object->volumes)
             if (auto vc = snap.volume_configs.find(volume->id().id); vc != snap.volume_configs.end()) {
                 volume->config.assign_config(vc->second);
@@ -270,6 +298,14 @@ bool restore_slice_settings(const SliceRecord &record, std::vector<std::string> 
         problems.push_back(into_u8(format_wxstr(_L_PLURAL("%1% object from that slice has been deleted, so its settings were skipped.",
                                                           "%1% objects from that slice have been deleted, so their settings were skipped.", missing),
                                                 missing)));
+
+    for (PartPlate *plate : plater->get_partplate_list().get_plate_list())
+        if (plate->id().id == record.plate) {
+            *plate->config() = snap.plate_config;
+            any = true;
+        }
+    if (obj_list != nullptr)
+        obj_list->reload_all_plates();
 
     plater->update_project_dirty_from_presets();
     plater->update();
@@ -330,15 +366,18 @@ void ask_and_restore(uint64_t seq, bool reslice)
         Plater *plater = wxGetApp().plater();
         if (plater == nullptr)
             return;
-        const SliceRecord *rec = plater->slice_history().find(seq);
-        if (rec == nullptr)
+        if (plater->slice_history().find(seq) == nullptr)
             return;
         MessageDialog dlg(wxGetApp().mainframe,
                           _L("Replace the current settings with the settings of that slice?\n\nUnsaved changes to your presets and object settings will be overwritten. The model itself is not changed."),
                           _L("Restore slice settings"), wxYES_NO | wxICON_QUESTION);
         if (dlg.ShowModal() != wxID_YES)
             return;
-        // Copy: restoring re-slices, which may add records and invalidate the pointer.
+        // Looked up again: a slice finishing while the dialog was open may have dropped it. Copied, as
+        // restoring re-slices, which adds records and may drop others.
+        const SliceRecord *rec = plater->slice_history().find(seq);
+        if (rec == nullptr)
+            return;
         const SliceRecord        copy = *rec;
         std::vector<std::string> problems;
         const bool               ok = restore_slice_settings(copy, problems);
@@ -361,7 +400,10 @@ void render_slice_history_legend(ImGuiWrapper &imgui, float window_padding)
     if (plater == nullptr)
         return;
     SliceHistory      &history = plater->slice_history();
-    const int          plate   = plater->get_partplate_list().get_curr_plate_index();
+    const PartPlate   *curr    = plater->get_partplate_list().get_curr_plate();
+    if (curr == nullptr)
+        return;
+    const size_t       plate   = curr->id().id;
     const SliceRecord *cur     = history.latest(plate);
     const SliceRecord *orig    = history.original(plate);
     if (cur == nullptr || orig == nullptr)

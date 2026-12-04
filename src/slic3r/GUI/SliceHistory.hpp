@@ -38,13 +38,18 @@ struct SliceSettingsSnapshot
     std::map<size_t, DynamicPrintConfig> object_configs;
     std::map<size_t, DynamicPrintConfig> volume_configs;
     std::map<size_t, std::string>        object_names;
+    // Height range modifiers, by ObjectID of their object.
+    std::map<size_t, std::map<std::pair<double, double>, DynamicPrintConfig>> layer_range_configs;
+    // The plate's own settings (print sequence, bed type and so on).
+    DynamicPrintConfig                   plate_config;
 };
 
 // One finished slice of one plate.
 struct SliceRecord
 {
     uint64_t              seq{0};
-    int                   plate{0};
+    // The plate's ObjectID, which, unlike its index, survives deleting or moving other plates.
+    size_t                plate{0};
     std::time_t           when{0};
     double                time_s{0.};
     double                weight_g{0.};
@@ -74,14 +79,15 @@ public:
 
     // Adds a finished slice. Returns false when it repeats the plate's latest slice (same settings
     // and same results), which happens when a plate that is already sliced is reported again.
-    bool record(int plate, const Print &print, const GCodeProcessorResult &result, const PresetBundle &presets, const Model &model);
+    bool record(size_t plate, const DynamicPrintConfig &plate_config, const Print &print, const GCodeProcessorResult &result, const PresetBundle &presets,
+                const Model &model);
     void clear();
 
     const std::deque<SliceRecord> &records() const { return m_records; }
     const SliceRecord             *find(uint64_t seq) const;
-    const SliceRecord             *latest(int plate) const;
-    const SliceRecord             *original(int plate) const;
-    void                           set_original(int plate, uint64_t seq);
+    const SliceRecord             *latest(size_t plate) const;
+    const SliceRecord             *original(size_t plate) const;
+    void                           set_original(size_t plate, uint64_t seq);
 
     // What differs between two slices' settings, global settings first, then per-object overrides.
     static std::vector<SettingChange> changed_settings(const SliceRecord &from, const SliceRecord &to);
@@ -91,7 +97,7 @@ private:
     void trim();
 
     std::deque<SliceRecord> m_records;
-    std::map<int, uint64_t> m_originals;
+    std::map<size_t, uint64_t> m_originals;
     uint64_t                m_next_seq{1};
 };
 

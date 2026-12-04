@@ -14092,7 +14092,7 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
             const Print*          print  = this->background_process.fff_print();
             GCodeProcessorResult* result = plate->get_slice_result();
             if (print != nullptr && result != nullptr)
-                slice_history.record(plate->get_index(), *print, *result, *wxGetApp().preset_bundle, model);
+                slice_history.record(plate->id().id, *plate->config(), *print, *result, *wxGetApp().preset_bundle, model);
         }
     }
 

@@ -72,6 +72,7 @@ public:
     int    GetMaxValue() const { return m_max_value; }
     // How many values the slider was given (SetSliderValues()): none until then, whatever its range says.
     size_t values_count() const { return m_values.size(); }
+    double value_at(size_t i) const { return m_values[i]; }
     double GetMinValueD() { return m_values.empty() ? 0. : m_values[m_min_value]; }
     double GetMaxValueD() { return m_values.empty() ? 0. : m_values[m_max_value]; }
     int    GetLowerValue() const { return m_lower_value; }

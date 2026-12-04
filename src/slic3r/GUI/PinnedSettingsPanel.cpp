@@ -1,6 +1,9 @@
 #include "PinnedSettingsPanel.hpp"
 
+#include <algorithm>
 #include <exception>
+#include <memory>
+#include <stdexcept>
 
 #include <wx/sizer.h>
 #include <wx/stattext.h>
@@ -26,6 +29,19 @@ namespace Slic3r { namespace GUI {
 
 namespace {
 
+// "outer_wall_speed#0" -> ("outer_wall_speed", 0); a key without an index -> index -1.
+std::pair<std::string, int> split_pin(const std::string &pin)
+{
+    const size_t hash = pin.find('#');
+    if (hash == std::string::npos)
+        return {pin, -1};
+    try {
+        return {pin.substr(0, hash), std::stoi(pin.substr(hash + 1))};
+    } catch (const std::exception &) {
+        return {pin.substr(0, hash), -1};
+    }
+}
+
 // Speed Dial pins of settings are "orca_setting:<opt_key>:<Preset::Type>" (ActionRegistry's SettingAction).
 std::vector<std::pair<std::string, Preset::Type>> pinned_settings()
 {
@@ -37,6 +53,7 @@ std::vector<std::pair<std::string, Preset::Type>> pinned_settings()
         const size_t colon = id.rfind(':');
         if (colon == std::string::npos || colon <= prefix.size())
             continue;
+        // Kept with its "#index", which a setting of one extruder or one variant carries.
         const std::string key = id.substr(prefix.size(), colon - prefix.size());
         int               type = Preset::TYPE_INVALID;
         try {
@@ -44,19 +61,61 @@ std::vector<std::pair<std::string, Preset::Type>> pinned_settings()
         } catch (const std::exception &) {
             continue;
         }
-        if (print_config_def.get(key) != nullptr && (type == Preset::TYPE_PRINT || type == Preset::TYPE_FILAMENT || type == Preset::TYPE_PRINTER))
+        if (print_config_def.get(split_pin(key).first) != nullptr && (type == Preset::TYPE_PRINT || type == Preset::TYPE_FILAMENT || type == Preset::TYPE_PRINTER))
             out.emplace_back(key, Preset::Type(type));
     }
     return out;
 }
 
-std::string current_value(const std::string &key, Preset::Type type)
+const ConfigOption *current_option(const std::string &key, Preset::Type type)
 {
     Tab *tab = wxGetApp().get_tab(type);
-    if (tab == nullptr || tab->get_config() == nullptr)
+    return tab == nullptr || tab->get_config() == nullptr ? nullptr : tab->get_config()->option(key);
+}
+
+// The value shown for a pin: of a per-extruder setting, only its element (the first when unindexed).
+std::string current_value(const std::string &key, int index, Preset::Type type)
+{
+    const ConfigOption *opt = current_option(key, type);
+    if (opt == nullptr)
         return {};
-    const ConfigOption *opt = tab->get_config()->option(key);
-    return opt == nullptr ? std::string() : opt->serialize();
+    if (!opt->is_vector())
+        return opt->serialize();
+    const std::vector<std::string> values = static_cast<const ConfigOptionVectorBase *>(opt)->vserialize();
+    const size_t                   i      = size_t(std::max(index, 0));
+    return i < values.size() ? values[i] : std::string();
+}
+
+// The whole option's serialized value with the pinned element set to `value`, so editing one extruder's
+// value keeps the others. Throws std::invalid_argument when `value` does not parse or is out of range.
+std::string full_value(const std::string &key, int index, Preset::Type type, const std::string &value)
+{
+    const ConfigOptionDef *def = print_config_def.get(key);
+    const ConfigOption    *opt = current_option(key, type);
+    if (def == nullptr || opt == nullptr)
+        throw std::invalid_argument("unknown setting");
+    std::unique_ptr<ConfigOption> element(def->create_empty_option());
+    if (!element->deserialize(value))
+        throw std::invalid_argument("cannot parse the value");
+    if (def->type == coFloat || def->type == coFloats || def->type == coInt || def->type == coInts || def->type == coPercent || def->type == coPercents) {
+        double number = 0.;
+        try {
+            number = std::stod(value);
+        } catch (const std::exception &) {
+            throw std::invalid_argument("not a number");
+        }
+        if (number < def->min || number > def->max)
+            throw std::invalid_argument(into_u8(format_wxstr(_L("The value must be between %1% and %2%."), def->min, def->max)));
+    }
+    if (!opt->is_vector())
+        return element->serialize();
+    std::unique_ptr<ConfigOption> whole(opt->clone());
+    auto                         *vec = static_cast<ConfigOptionVectorBase *>(whole.get());
+    const size_t                  i   = size_t(std::max(index, 0));
+    if (i >= vec->size())
+        throw std::invalid_argument("no such extruder");
+    vec->set_at(element.get(), i, 0);
+    return whole->serialize();
 }
 
 } // namespace
@@ -103,10 +162,18 @@ void PinnedSettingsPanel::rebuild(const std::vector<std::pair<std::string, Prese
     m_rows.clear();
     m_grid->Clear(true);
 
-    for (const auto &[key, type] : pins) {
+    for (const auto &[pin, type] : pins) {
+        const auto [key, index]    = split_pin(pin);
         const ConfigOptionDef *def = print_config_def.get(key);
-        Row                    row{key, type};
-        wxString               label = _L(def->label.empty() ? key.c_str() : def->label.c_str());
+        Row                    row;
+        row.pin                    = pin;
+        row.opt_key                = key;
+        row.index                  = index;
+        row.type                   = type;
+        wxString label = _L(def->label.empty() ? key.c_str() : def->label.c_str());
+        if (index > 0)
+            // TRN %1% is a setting name, %2% the number of the extruder or nozzle it is set for.
+            label = format_wxstr(_L("%1% (#%2%)"), label, index + 1);
         if (!def->sidetext.empty())
             label += " (" + _L(def->sidetext.c_str()) + ")";
         row.label = new wxStaticText(this, wxID_ANY, label);
@@ -114,10 +181,10 @@ void PinnedSettingsPanel::rebuild(const std::vector<std::pair<std::string, Prese
 
         if (def->type == coBool || def->type == coBools) {
             auto *cb = new ::CheckBox(this);
-            cb->Bind(wxEVT_TOGGLEBUTTON, [this, key = key, cb](wxCommandEvent &e) {
+            cb->Bind(wxEVT_TOGGLEBUTTON, [this, pin = pin, cb](wxCommandEvent &e) {
                 e.Skip();
                 for (const Row &r : m_rows)
-                    if (r.opt_key == key)
+                    if (r.pin == pin)
                         apply(r, cb->GetValue() ? "1" : "0");
             });
             row.editor = cb;
@@ -125,22 +192,22 @@ void PinnedSettingsPanel::rebuild(const std::vector<std::pair<std::string, Prese
             auto *combo = new ::ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(120), -1), 0, nullptr, wxCB_READONLY);
             for (size_t i = 0; i < def->enum_values.size(); ++i)
                 combo->Append(i < def->enum_labels.size() ? _L(def->enum_labels[i].c_str()) : from_u8(def->enum_values[i]));
-            combo->Bind(wxEVT_COMBOBOX, [this, key = key, combo](wxCommandEvent &) {
+            combo->Bind(wxEVT_COMBOBOX, [this, pin = pin, key = key, combo](wxCommandEvent &) {
                 const ConfigOptionDef *d   = print_config_def.get(key);
                 const int              sel = combo->GetSelection();
                 if (d == nullptr || sel < 0 || size_t(sel) >= d->enum_values.size())
                     return;
                 for (const Row &r : m_rows)
-                    if (r.opt_key == key)
+                    if (r.pin == pin)
                         apply(r, d->enum_values[sel]);
             });
             row.editor = combo;
         } else {
             auto *input  = new ::TextInput(this, wxEmptyString, "", "", wxDefaultPosition, wxSize(FromDIP(120), -1), wxTE_PROCESS_ENTER);
-            auto  commit = [this, key = key, input]() {
+            auto  commit = [this, pin = pin, input]() {
                 const std::string value = into_u8(input->GetTextCtrl()->GetValue());
                 for (const Row &r : m_rows)
-                    if (r.opt_key == key && value != current_value(r.opt_key, r.type))
+                    if (r.pin == pin && value != current_value(r.opt_key, r.index, r.type) && m_rejected != pin + "=" + value)
                         apply(r, value);
             };
             input->GetTextCtrl()->Bind(wxEVT_TEXT_ENTER, [commit](wxCommandEvent &) { commit(); });
@@ -166,7 +233,7 @@ void PinnedSettingsPanel::rebuild(const std::vector<std::pair<std::string, Prese
 void PinnedSettingsPanel::update_values()
 {
     for (const Row &row : m_rows) {
-        const std::string value = current_value(row.opt_key, row.type);
+        const std::string value = current_value(row.opt_key, row.index, row.type);
         if (auto *cb = dynamic_cast<::CheckBox *>(row.editor)) {
             cb->SetValue(!value.empty() && value[0] == '1');
         } else if (auto *combo = dynamic_cast<::ComboBox *>(row.editor)) {
@@ -198,13 +265,15 @@ void PinnedSettingsPanel::apply(const Row &row, const std::string &value)
 {
     // Deferred: edits arrive from focus and toggle handlers, which must not open a dialog or rebuild the
     // rows on their own stack. Captures by value, as the rows may be rebuilt before it runs.
-    CallAfter([this, key = row.opt_key, type = row.type, value]() {
+    CallAfter([this, pin = row.pin, key = row.opt_key, index = row.index, type = row.type, value]() {
         Tab *tab = wxGetApp().get_tab(type);
         if (tab == nullptr)
             return;
         try {
-            tab->apply_preset_config_value(key, value);
+            tab->apply_preset_config_value(key, full_value(key, index, type, value));
+            m_rejected.clear();
         } catch (const std::exception &e) {
+            m_rejected = pin + "=" + value;
             MessageDialog(wxGetApp().mainframe, format_wxstr(_L("\"%1%\" is not a valid value for this setting.\n\n%2%"), from_u8(value), from_u8(e.what())),
                           _L("Pinned settings"), wxOK | wxICON_WARNING)
                 .ShowModal();

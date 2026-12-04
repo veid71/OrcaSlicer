@@ -468,7 +468,8 @@ static std::string speed_option_for(libvgcode::EGCodeExtrusionRole role, uint32_
         switch (role) {
         case R::Perimeter:
         case R::ExternalPerimeter:
-        case R::OverhangPerimeter: return "initial_layer_speed";
+        case R::OverhangPerimeter:
+        case R::Brim: return "initial_layer_speed";
         case R::Skirt: return "skirt_speed";
         case R::WipeTower:
         case R::Custom:
@@ -3080,18 +3081,19 @@ bool GCodeViewer::select_move_at(const Vec2d& mouse)
         return false;
 
     // The slider's values are vertex ids + 1, ascending; pick the first stop at or after the vertex.
+    // Searched without moving the thumb, as moving the higher thumb below the lower one resets the lower.
     const double target = double(*best + 1);
-    int          index  = -1;
-    for (size_t i = 0; i < m_moves_slider->values_count(); ++i) {
-        m_moves_slider->SetHigherValue(int(i));
-        if (m_moves_slider->GetHigherValueD() >= target) {
-            index = int(i);
-            break;
-        }
+    size_t       lo = 0, hi = m_moves_slider->values_count();
+    while (lo < hi) {
+        const size_t mid = (lo + hi) / 2;
+        if (m_moves_slider->value_at(mid) < target)
+            lo = mid + 1;
+        else
+            hi = mid;
     }
-    if (index < 0)
+    if (lo >= m_moves_slider->values_count())
         return false;
-    m_moves_slider->SetHigherValue(index);
+    m_moves_slider->SetHigherValue(int(lo));
     s_tool_properties_shown = true;
     return true;
 }

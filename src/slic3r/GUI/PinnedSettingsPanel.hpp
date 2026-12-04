@@ -27,7 +27,10 @@ public:
 private:
     struct Row
     {
+        // As pinned: "<opt_key>" or "<opt_key>#<index>" for one element of a per-extruder setting.
+        std::string   pin;
         std::string   opt_key;
+        int           index{-1};
         Preset::Type  type{Preset::TYPE_INVALID};
         wxStaticText *label{nullptr};
         wxWindow     *editor{nullptr};
@@ -43,6 +46,8 @@ private:
     std::vector<Row>                                    m_rows;
     std::vector<std::pair<std::string, Preset::Type>>   m_pins;
     bool                                                m_refresh_pending{false};
+    // The last value refused for a pin, so the focus loss the error dialog causes does not commit it again.
+    std::string                                         m_rejected;
 };
 
 }} // namespace Slic3r::GUI
