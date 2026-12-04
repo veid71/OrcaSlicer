@@ -3,6 +3,7 @@
 #include "ActionRegistry.hpp"
 #include "GUI.hpp"
 #include "GUI_App.hpp"
+#include "Plater.hpp"
 #include "I18N.hpp"
 #include "LinuxDisplayBackend.hpp"
 #include "MainFrame.hpp"
@@ -344,6 +345,7 @@ void SpeedDialWebDialog::handle_web_command(const nlohmann::json& payload)
         if (!ok)
             call_web_handler({{"command", "favourite_full"}, {"limit", (int) ActionRegistry::kFavLimit}, {"id", fav_id}});
         send_favourites();
+        wxGetApp().sidebar().refresh_pinned_settings();
     } else if (command == "reorder_favourites") {
         std::vector<std::string> ids;
         if (payload.contains("ids") && payload["ids"].is_array())

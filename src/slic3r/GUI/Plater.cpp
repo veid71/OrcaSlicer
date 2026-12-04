@@ -1,6 +1,7 @@
 #include "Plater.hpp"
 #include "SliceHistory.hpp"
 #include "ProjectNotesDialog.hpp"
+#include "PinnedSettingsPanel.hpp"
 #include "LazyPage.hpp"
 #include "../Utils/NetworkAgent.hpp"
 #include "IPrinterAgent.hpp"
@@ -986,6 +987,7 @@ struct Sidebar::priv
     Button * m_flushing_volume_btn = nullptr;
     TextInput* m_search_item = nullptr;
     StaticBox* m_search_bar = nullptr;
+    PinnedSettingsPanel* m_pinned_settings = nullptr;
     Search::SearchObjectDialog* dia = nullptr;
 
     // BBS printer config
@@ -3604,6 +3606,9 @@ Sidebar::Sidebar(Plater *parent)
         scrolled_sizer->Add(spliter_2, 0, wxEXPAND);
     }
 
+    p->m_pinned_settings = new PinnedSettingsPanel(p->scrolled);
+    scrolled_sizer->Add(p->m_pinned_settings, 0, wxEXPAND);
+
     //add project content
     p->sizer_params = new wxBoxSizer(wxVERTICAL);
 
@@ -5623,9 +5628,17 @@ void Sidebar::msw_rescale()
     p->searcher.dlg_msw_rescale();
 }
 
+void Sidebar::refresh_pinned_settings()
+{
+    if (p->m_pinned_settings != nullptr)
+        p->m_pinned_settings->request_refresh();
+}
+
 void Sidebar::sys_color_changed()
 {
     wxWindowUpdateLocker noUpdates(this);
+    if (p->m_pinned_settings != nullptr)
+        p->m_pinned_settings->sys_color_changed();
 
 #if 0
     for (wxWindow* win : std::vector<wxWindow*>{ this, p->sliced_info->GetStaticBox(), p->object_info->GetStaticBox(), p->btn_reslice, p->btn_export_gcode })
@@ -22540,6 +22553,7 @@ void Plater::config_change_notification(const DynamicPrintConfig &config, const 
 void Plater::on_config_change(const DynamicPrintConfig &config)
 {
     ++p->project_revision;
+    sidebar().refresh_pinned_settings();
     bool update_scheduled = false;
     bool bed_shape_changed = false;
     bool exclusion_preview_changed = false;
