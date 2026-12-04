@@ -1780,6 +1780,10 @@ public:
     // the 3MF as Metadata/orca_cad.bin. Empty for non-CAD projects.
     std::string cad_recipe;
 
+    // Free-form notes the user keeps with the project, round-tripped through the 3MF as
+    // Metadata/orca_project_notes.txt (UTF-8). Older versions ignore the entry.
+    std::string project_notes;
+
     void SetDesigner(std::string designer, std::string designer_user_id) {
         if (design_info == nullptr) {
             design_info = std::make_shared<ModelDesignInfo>();

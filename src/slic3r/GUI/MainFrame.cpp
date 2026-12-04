@@ -1,4 +1,5 @@
 #include "MainFrame.hpp"
+#include "ProjectNotesDialog.hpp"
 #include "ToolbarCustomizeDialog.hpp"
 #include "slic3r/plugin/host/PluginPages.hpp"
 
@@ -3352,6 +3353,9 @@ void MainFrame::init_menubar_as_editor()
         append_shortcut_check_item(fileMenu, Shortcut::ToggleRunScript, _L("Run Script"), _L("Show or hide the Run Script panel"),
             [](wxCommandEvent&) { wxGetApp().run_script_panel().toggle(); }, []() { return true; },
             []() { RunScriptPanel* panel = wxGetApp().run_script_panel_if_built(); return panel != nullptr && panel->on_screen(); });
+        append_menu_item(fileMenu, wxID_ANY, _L("Project Notes") + dots, _L("Read or edit the notes saved in this project"),
+            [](wxCommandEvent&) { edit_project_notes(); }, "", nullptr,
+            [this]() { return m_plater != nullptr; }, this);
         append_menu_item(fileMenu, wxID_ANY, _L("Action Replay") + dots, _L("Open a replay file and replay its steps"),
             [this](wxCommandEvent&) { show_action_replay(); }, "", nullptr, []() { return true; }, this);
 

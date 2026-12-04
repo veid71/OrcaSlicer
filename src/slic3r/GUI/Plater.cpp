@@ -1,5 +1,6 @@
 #include "Plater.hpp"
 #include "SliceHistory.hpp"
+#include "ProjectNotesDialog.hpp"
 #include "LazyPage.hpp"
 #include "../Utils/NetworkAgent.hpp"
 #include "IPrinterAgent.hpp"
@@ -10511,6 +10512,9 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
             if (is_project_file) {
                 q->model().cad_recipe = model.cad_recipe;
                 loaded_cad_recipe     = !model.cad_recipe.empty();
+                q->model().project_notes = model.project_notes;
+                if (!model.project_notes.empty())
+                    show_project_notes_notification(model.project_notes);
             }
 
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", finished load_model_objects");
@@ -11367,6 +11371,7 @@ void Plater::priv::reset(bool apply_presets_change, bool reload_presets)
     // clear_objects() only drops the ModelObjects; the CAD recipe is Model-level state and would
     // otherwise be written into every project saved for the rest of the session.
     model.cad_recipe.clear();
+    model.project_notes.clear();
     assemble_view->get_canvas3d()->reset_explosion_ratio();
     update();
 

@@ -141,6 +141,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/SpeedDialDialog.hpp
     GUI/SliceHistory.cpp
     GUI/SliceHistory.hpp
+    GUI/ProjectNotesDialog.cpp
+    GUI/ProjectNotesDialog.hpp
     GUI/ColorPickerDialog.cpp
     GUI/ColorPickerDialog.hpp
     GUI/ActionRegistry.cpp

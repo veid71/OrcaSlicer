@@ -160,6 +160,7 @@ Model& Model::assign_copy(const Model &rhs)
     this->texture_mesh = rhs.texture_mesh;
 
     this->cad_recipe = rhs.cad_recipe;
+    this->project_notes = rhs.project_notes;
 
     return *this;
 }
@@ -206,6 +207,7 @@ Model& Model::assign_copy(Model &&rhs)
     this->profile_info = rhs.profile_info;
     rhs.profile_info.reset();
     this->cad_recipe = std::move(rhs.cad_recipe);
+    this->project_notes = std::move(rhs.project_notes);
     return *this;
 }
 
