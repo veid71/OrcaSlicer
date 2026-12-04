@@ -6377,6 +6377,13 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
             // get reset like every other branch in this chain.
             wxGetApp().plater()->on_imex_ghost_click(m_hover_ghost_head);
         }
+        else if (evt.LeftUp() && m_canvas_type == CanvasPreview && !m_mouse.ignore_left_up && !m_mouse.dragging && m_gcode_viewer.has_data() &&
+                 m_gcode_viewer.select_move_at(Vec2d(ImGui::GetIO().MousePos.x, ImGui::GetIO().MousePos.y))) {
+            // A click on a toolpath of the top layer shows that move's properties.
+            if (apply_gcode_sliders())
+                post_event(SimpleEvent(EVT_GLCANVAS_UPDATE));
+            set_as_dirty();
+        }
         else if (evt.LeftUp() && !m_mouse.ignore_left_up && !m_mouse.dragging && m_hover_volume_idxs.empty() && m_hover_plate_idxs.empty() && !is_layers_editing_enabled()) {
             // deselect and propagate event through callback
             if (!evt.ShiftDown() && (!any_gizmo_active || !evt.CmdDown()) && m_picking_enabled)

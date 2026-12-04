@@ -534,6 +534,9 @@ public:
     void show_layer_range(std::optional<int> low, int high);
     void enable_moves_slider(bool enable) const;
     void update_moves_slider(bool set_to_max = false);
+    // Moves the moves slider to the extrusion of the top visible layer nearest to `mouse` (in ImGui
+    // screen coordinates) and unfolds the tool position properties. False when none is close enough.
+    bool select_move_at(const Vec2d& mouse);
     void update_layers_slider_mode();
 
     const libvgcode::Interval& get_gcode_view_full_range() const { return m_viewer.get_view_full_range(); }

@@ -454,9 +454,53 @@ static std::string to_string(libvgcode::EGCodeExtrusionRole role)
     }
 }
 
+// Whether the tool position window shows the properties table; a click on a toolpath unfolds it.
+static bool s_tool_properties_shown = false;
+
+// The setting that sets the speed of an extrusion of `role` on layer `layer_id` (0-based), following
+// GCode::_extrude(): the first layer has its own speeds, and the overhang and volumetric limits that may
+// lower a speed further are not followed.
+static std::string speed_option_for(libvgcode::EGCodeExtrusionRole role, uint32_t layer_id)
+{
+    using R = libvgcode::EGCodeExtrusionRole;
+    if (layer_id == 0) {
+        switch (role) {
+        case R::Perimeter:
+        case R::ExternalPerimeter:
+        case R::OverhangPerimeter: return "initial_layer_speed";
+        case R::Skirt: return "skirt_speed";
+        case R::WipeTower:
+        case R::Custom:
+        case R::None:
+        case R::Mixed:
+        case R::COUNT: return {};
+        default: return "initial_layer_infill_speed";
+        }
+    }
+    switch (role) {
+    case R::Perimeter: return "inner_wall_speed";
+    case R::ExternalPerimeter: return "outer_wall_speed";
+    case R::OverhangPerimeter:
+    case R::BridgeInfill:
+    case R::SupportTransition: return "bridge_speed";
+    case R::InternalBridgeInfill: return "internal_bridge_speed";
+    case R::InternalInfill: return "sparse_infill_speed";
+    case R::SolidInfill: return "internal_solid_infill_speed";
+    case R::TopSolidInfill: return "top_surface_speed";
+    case R::BottomSurface: return "initial_layer_infill_speed";
+    case R::Ironing: return "ironing_speed";
+    case R::GapFill: return "gap_infill_speed";
+    case R::Skirt: return "skirt_speed";
+    case R::SupportMaterial:
+    case R::Brim: return "support_speed";
+    case R::SupportMaterialInterface: return "support_interface_speed";
+    default: return {};
+    }
+}
+
 void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode::Viewer* viewer, int canvas_width, int canvas_height, const libvgcode::EViewType& view_type)
 {
-    static bool properties_shown = false;
+    bool& properties_shown = s_tool_properties_shown;
     
     const std::string NA_TXT = _u8L("N/A");
     const char* NA_CSTR = NA_TXT.c_str();
@@ -548,6 +592,9 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
         }
 
         std::vector<std::pair<std::string, std::string>> properties_rows;
+        // The row naming the setting behind this move's speed, which opens it when clicked.
+        std::string speed_setting_key;
+        size_t      speed_setting_row = size_t(-1);
         float table_content_w = 0.0f;
         if (properties_shown) {
             float label_w = 0.0f;
@@ -561,6 +608,13 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
             char buff[1024];
             add_row(_u8L("Type"), _u8L(to_string(vertex.type)));
             add_row(_u8L("Line Type"), is_extrusion ? _u8L(to_string(vertex.role)) : NA_TXT);
+            if (is_extrusion) {
+                speed_setting_key = speed_option_for(vertex.role, vertex.layer_id);
+                if (const ConfigOptionDef* def = print_config_def.get(speed_setting_key); def != nullptr) {
+                    speed_setting_row = properties_rows.size();
+                    add_row(_u8L("Speed setting"), _u8L(def->label.c_str()) + " >");
+                }
+            }
             if (is_extrusion) sprintf(buff, ("%.3f " + _u8L("mm")).c_str(), vertex.width); else strcpy(buff, NA_CSTR);
             add_row(_u8L("Width"), buff);
             if (is_extrusion) sprintf(buff, ("%.3f " + _u8L("mm")).c_str(), vertex.height); else strcpy(buff, NA_CSTR);
@@ -663,8 +717,27 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
             };
 
             if (ImGui::BeginTable("Properties", 2)) {
-                for (const auto& row : properties_rows)
-                    append_table_row(row.first, row.second);
+                for (size_t i = 0; i < properties_rows.size(); ++i) {
+                    const auto& row = properties_rows[i];
+                    if (i != speed_setting_row) {
+                        append_table_row(row.first, row.second);
+                        continue;
+                    }
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0);
+                    ImGuiWrapper::text_colored(ImGuiWrapper::COL_ORCA, row.first);
+                    ImGui::TableSetColumnIndex(1);
+                    if (ImGui::Selectable(row.second.c_str())) {
+                        const std::string key = speed_setting_key;
+                        wxGetApp().CallAfter([key]() {
+                            const ConfigOptionDef* def = print_config_def.get(key);
+                            if (def != nullptr)
+                                wxGetApp().sidebar().jump_to_option(key, Preset::TYPE_PRINT, wxString::FromUTF8(def->category).ToStdWstring());
+                        });
+                    }
+                    if (ImGui::IsItemHovered())
+                        imgui.tooltip(_u8L("Open this setting. Overhang and volumetric speed limits can lower the speed further."), ImGui::GetFontSize() * 20.f);
+                }
 
                 ImGui::EndTable();
             }
@@ -2970,6 +3043,56 @@ void GCodeViewer::enable_moves_slider(bool enable) const
         m_moves_slider->set_render_as_disabled(render_as_disabled);
         m_moves_slider->set_as_dirty();
     }
+}
+
+bool GCodeViewer::select_move_at(const Vec2d& mouse)
+{
+    if (!has_data() || m_gcode_result == nullptr || m_gcode_result->moves.empty())
+        return false;
+    const libvgcode::Interval& range = m_viewer.get_view_enabled_range();
+    if (range[1] <= range[0])
+        return false;
+
+    const Camera&             camera   = wxGetApp().plater()->get_camera();
+    const Matrix4d            to_clip  = (camera.get_projection_matrix() * camera.get_view_matrix()).matrix();
+    const std::array<int, 4>& viewport = camera.get_viewport();
+    const double              pick_radius = 14.0; // px
+    double                    best_dist2  = pick_radius * pick_radius;
+    std::optional<size_t>     best;
+    for (size_t i = range[0]; i <= range[1]; ++i) {
+        const libvgcode::PathVertex& v = m_viewer.get_vertex_at(i);
+        if (!v.is_extrusion())
+            continue;
+        const Vec4d clip = to_clip * Vec4d(v.position[0], v.position[1], v.position[2], 1.0);
+        if (clip.w() <= 0.0)
+            continue;
+        const double sx   = viewport[0] + (0.5 + 0.5 * clip.x() / clip.w()) * viewport[2];
+        const double sy   = viewport[1] + (0.5 - 0.5 * clip.y() / clip.w()) * viewport[3];
+        const double dist2 = sqr(sx - mouse.x()) + sqr(sy - mouse.y());
+        // The last of equally near vertices: the slider shows a move by its end.
+        if (dist2 <= best_dist2) {
+            best_dist2 = dist2;
+            best       = i;
+        }
+    }
+    if (!best)
+        return false;
+
+    // The slider's values are vertex ids + 1, ascending; pick the first stop at or after the vertex.
+    const double target = double(*best + 1);
+    int          index  = -1;
+    for (size_t i = 0; i < m_moves_slider->values_count(); ++i) {
+        m_moves_slider->SetHigherValue(int(i));
+        if (m_moves_slider->GetHigherValueD() >= target) {
+            index = int(i);
+            break;
+        }
+    }
+    if (index < 0)
+        return false;
+    m_moves_slider->SetHigherValue(index);
+    s_tool_properties_shown = true;
+    return true;
 }
 
 void GCodeViewer::update_moves_slider(bool set_to_max)
