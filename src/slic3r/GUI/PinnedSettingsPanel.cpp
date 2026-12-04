@@ -9,8 +9,10 @@
 #include "libslic3r/PrintConfig.hpp"
 
 #include "ActionRegistry.hpp"
+#include "GUI.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
+#include "MainFrame.hpp"
 #include "MsgDialog.hpp"
 #include "OptionStateRegistry.hpp"
 #include "Tab.hpp"

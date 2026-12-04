@@ -85,7 +85,6 @@ class Print;
 class SLAPrint;
 //BBS: add partplatelist and SlicingStatusEvent
 class PartPlateList;
-class SliceHistory;
 class SlicingStatusEvent;
 class BackgroundSlicingProcess;
 enum SLAPrintObjectStep : unsigned int;
@@ -119,6 +118,7 @@ class GLToolbar;
 class PlaterPresetComboBox;
 class PartPlate;
 class PartPlateList;
+class SliceHistory;
 class ObjectDataViewModelNode;
 class SyncNozzleAndAmsDialog;
 class FinishSyncAmsDialog;

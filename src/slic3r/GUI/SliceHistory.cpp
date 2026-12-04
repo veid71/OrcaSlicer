@@ -14,6 +14,7 @@
 #include "libslic3r/Print.hpp"
 #include "libslic3r/Utils.hpp"
 
+#include "GUI.hpp"
 #include "GUI_App.hpp"
 #include "GUI_ObjectList.hpp"
 #include "I18N.hpp"
