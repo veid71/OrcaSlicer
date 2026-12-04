@@ -127,6 +127,29 @@ wxString double_to_string(double const value, const int max_precision /*= 4*/)
     return s;
 }
 
+// Names the setting and the values it accepts, which "Value is out of range." alone leaves the user to look up.
+static wxString out_of_range_message(const ConfigOptionDef &opt, const std::string &opt_id)
+{
+    const wxString label   = opt.label.empty() ? from_u8(opt_id) : _L(opt.label.c_str());
+    const wxString unit    = opt.sidetext.empty() ? wxString() : " " + _L(opt.sidetext.c_str());
+    const bool     has_min = opt.min > -FLT_MAX / 2;
+    const bool     has_max = opt.max < FLT_MAX / 2;
+    if (has_min && has_max)
+        // TRN %1% is a setting name, %2% and %3% the lowest and highest values it accepts, %4% their unit.
+        return format_wxstr(_L("Value is out of range: \"%1%\" accepts values from %2% to %3%%4%. The nearest allowed value is used instead."), label,
+                            double_to_string(opt.min), double_to_string(opt.max), unit);
+    if (has_min)
+        // TRN %1% is a setting name, %2% the lowest value it accepts, %3% its unit.
+        return format_wxstr(_L("Value is out of range: \"%1%\" must be at least %2%%3%. The nearest allowed value is used instead."), label,
+                            double_to_string(opt.min), unit);
+    if (has_max)
+        // TRN %1% is a setting name, %2% the highest value it accepts, %3% its unit.
+        return format_wxstr(_L("Value is out of range: \"%1%\" must be at most %2%%3%. The nearest allowed value is used instead."), label,
+                            double_to_string(opt.max), unit);
+    return _L("Value is out of range.");
+}
+
+
 bool string_to_double_any_separator(wxString str, double* value)
 {
     // The text may carry the UI locale's separator or the C locale's, and the two can differ.
@@ -456,7 +479,7 @@ void Field::get_value_by_opt_type(wxString& str, const bool check_value/* = true
 
             if (!is_na_value) {
                 // Orca: no need to check ranges for the nil value
-                show_error(m_parent, _L("Value is out of range."));
+                show_error(m_parent, out_of_range_message(m_opt, m_opt_id));
 
                 int min = static_cast<int>(m_opt.min);
                 int max = static_cast<int>(m_opt.max);
@@ -556,7 +579,7 @@ void Field::get_value_by_opt_type(wxString& str, const bool check_value/* = true
                 }
                 else if (!is_na_value) {
                     // Orca: no need to check ranges for the nil value
-                    show_error(m_parent, _L("Value is out of range."));
+                    show_error(m_parent, out_of_range_message(m_opt, m_opt_id));
                     if (m_opt.min > val) val = m_opt.min;
                     if (val > m_opt.max) val = m_opt.max;
                     set_value(double_to_string(val), true);
@@ -611,7 +634,7 @@ void Field::get_value_by_opt_type(wxString& str, const bool check_value/* = true
                         m_value.clear();
                         break;
                     }
-                    show_error(m_parent, _L("Value is out of range."));
+                    show_error(m_parent, out_of_range_message(m_opt, m_opt_id));
                     val = std::clamp(val, double(m_opt.min), double(m_opt.max));
                     // Orca: retain the inferred percent unit when clamping a
                     // suspicious unitless value, so 2000 becomes 100%, not 100 mm.
@@ -2925,7 +2948,7 @@ boost::any& PointCtrl::get_value()
 		if (y > m_opt.max) y = m_opt.max;
 		set_value(Vec2d(x, y), true);
 
-		show_error(m_parent, _L("Value is out of range."));
+		show_error(m_parent, out_of_range_message(m_opt, m_opt_id));
 	}
 
 	return m_value = Vec2d(x, y);

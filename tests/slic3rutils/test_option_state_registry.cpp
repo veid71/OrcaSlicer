@@ -134,3 +134,17 @@ TEST_CASE("SLA dependency rules explain restrictions and clear them when prerequ
     REQUIRE(registry.disabled_reason("pad_object_gap") != nullptr);
     CHECK_FALSE(registry.disabled_reason("pad_object_gap")->empty());
 }
+
+TEST_CASE("A reason that names another setting lists it as the controlling setting", "[OptionStateRegistry]")
+{
+    OptionStateRegistry registry;
+    const std::string   infill_density_label = Slic3r::print_config_def.get("sparse_infill_density")->label;
+    registry.set_visible("infill_anchor", false, wxString::FromUTF8("This setting is hidden because " + infill_density_label + " is zero."));
+    const wxString description = registry.description("infill_anchor");
+    CHECK(description.Contains("Controlled by:"));
+    CHECK(description.Lower().Contains(wxString::FromUTF8(infill_density_label).Lower()));
+
+    // A reason naming no setting adds no such line.
+    registry.set_visible("infill_anchor", false, "Unavailable on this printer.");
+    CHECK_FALSE(registry.description("infill_anchor").Contains("Controlled by:"));
+}
