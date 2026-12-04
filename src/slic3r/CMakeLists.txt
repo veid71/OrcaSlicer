@@ -145,6 +145,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/ProjectNotesDialog.hpp
     GUI/PinnedSettingsPanel.cpp
     GUI/PinnedSettingsPanel.hpp
+    GUI/PrintLog.cpp
+    GUI/PrintLog.hpp
     GUI/ColorPickerDialog.cpp
     GUI/ColorPickerDialog.hpp
     GUI/ActionRegistry.cpp

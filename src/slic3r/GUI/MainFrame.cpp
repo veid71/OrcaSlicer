@@ -1,5 +1,6 @@
 #include "MainFrame.hpp"
 #include "ProjectNotesDialog.hpp"
+#include "PrintLog.hpp"
 #include "ToolbarCustomizeDialog.hpp"
 #include "slic3r/plugin/host/PluginPages.hpp"
 
@@ -3356,6 +3357,8 @@ void MainFrame::init_menubar_as_editor()
         append_menu_item(fileMenu, wxID_ANY, _L("Project Notes") + dots, _L("Read or edit the notes saved in this project"),
             [](wxCommandEvent&) { edit_project_notes(); }, "", nullptr,
             [this]() { return m_plater != nullptr; }, this);
+        append_menu_item(fileMenu, wxID_ANY, _L("Print Log") + dots, _L("Show the print results logged from the preview"),
+            [](wxCommandEvent&) { show_print_log(); }, "", nullptr, []() { return true; }, this);
         append_menu_item(fileMenu, wxID_ANY, _L("Action Replay") + dots, _L("Open a replay file and replay its steps"),
             [this](wxCommandEvent&) { show_action_replay(); }, "", nullptr, []() { return true; }, this);
 

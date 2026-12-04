@@ -1,6 +1,7 @@
 #include "libslic3r/libslic3r.h"
 #include "GCodeViewer.hpp"
 #include "SliceHistory.hpp"
+#include "PrintLog.hpp"
 
 #include "libslic3r/BuildVolume.hpp"
 #include "libslic3r/Print.hpp"
@@ -6490,6 +6491,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     if (wxGetApp().is_editor()) {
         render_cost_by_object(imgui, window_padding, ps.total_cost);
         render_slice_history_legend(imgui, window_padding);
+        render_print_log_legend(imgui, window_padding, m_layers_slider->GetHigherValue() + 1, m_layers_slider->GetHigherValueD());
     }
 
     if (m_viewer.get_view_type() == libvgcode::EViewType::ColorPrint) {
