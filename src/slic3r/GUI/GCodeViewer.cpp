@@ -4216,6 +4216,8 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
     std::vector<double> support_used_filaments_g_all_plates;
     float total_time_all_plates = 0.0f;
     float total_cost_all_plates = 0.0f;
+    // Each sliced plate's index and cost, listed under the total.
+    std::vector<std::pair<int, double>> cost_per_plate;
     bool show_detailed_statistics_page = false;
     struct ColumnData {
         enum {
@@ -4340,6 +4342,7 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
             Print     *print;
             plate->get_print((PrintBase **) &print, nullptr, nullptr);
             total_cost_all_plates += print->print_statistics().total_cost;
+            cost_per_plate.emplace_back(plate->get_index(), print->print_statistics().total_cost);
         }
 
         for (auto it = model_volume_of_extruders_all_plates.begin(); it != model_volume_of_extruders_all_plates.end(); it++) {
@@ -4476,6 +4479,15 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
         char buf[64];
         ::sprintf(buf, "%.2f", total_cost_all_plates);
         imgui.text(buf);
+
+        for (const auto &[plate_index, plate_cost] : cost_per_plate) {
+            ImGui::Dummy({ window_padding * 3, window_padding });
+            ImGui::SameLine();
+            imgui.text(format(_u8L("Plate %1%"), plate_index + 1) + ":");
+            ImGui::SameLine();
+            ::sprintf(buf, "%.2f", plate_cost);
+            imgui.text(buf);
+        }
 
     }
     ImGui::End();
@@ -4751,6 +4763,75 @@ void GCodeViewer::render_legend_color_arr_recommen(float window_padding)
     }
     ImGui::PopStyleColor(2);
     ImGui::PopStyleVar(1);
+}
+
+// The filament cost of each object instance on the current plate, its supports included, and what the
+// plate's total adds on top (purge, prime tower, machine time).
+static void render_cost_by_object(ImGuiWrapper &imgui, float window_padding, double plate_total_cost)
+{
+    const GCodeProcessorResult *result = wxGetApp().plater()->get_partplate_list().get_current_slice_result();
+    if (result == nullptr || result->object_masses.empty())
+        return;
+    ImGui::Spacing();
+    ImGui::Dummy({ window_padding, window_padding });
+    ImGui::SameLine();
+    if (!ImGui::TreeNode(_u8L("Cost by object").c_str()))
+        return;
+    if (ImGui::BeginTable("##cost_by_object", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
+        ImGui::TableSetupColumn(_u8L("Object").c_str());
+        ImGui::TableSetupColumn(_u8L("Weight").c_str());
+        ImGui::TableSetupColumn(_u8L("Cost").c_str());
+        ImGui::TableHeadersRow();
+        char   buf[64];
+        double objects_cost = 0.;
+        // Instances of one object are numbered only when there are several.
+        std::map<std::string, int> name_count;
+        for (const GCodeProcessorResult::ObjectMass &object : result->object_masses)
+            ++name_count[object.name];
+        for (size_t i = 0; i < result->object_masses.size(); ++i) {
+            const GCodeProcessorResult::ObjectMass &object = result->object_masses[i];
+            GCodeProcessorResult::ObjectMass::Sum   sum    = object.total();
+            if (i < result->support_masses.size())
+                sum.add(result->support_masses[i].total());
+            if (sum.mass <= 0.)
+                continue;
+            objects_cost += sum.cost;
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            std::string name = object.name.empty() ? _u8L("Object") : object.name;
+            if (name_count[object.name] > 1 && object.instance >= 0)
+                name += " #" + std::to_string(object.instance + 1);
+            imgui.text(name);
+            ImGui::TableNextColumn();
+            ::sprintf(buf, "%.1f g", 0.001 * sum.mass); // mass in mg
+            imgui.text(buf);
+            ImGui::TableNextColumn();
+            ::sprintf(buf, "%.2f", sum.cost);
+            imgui.text(buf);
+        }
+        const double other = plate_total_cost - objects_cost;
+        if (other > 0.005) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            imgui.text(_u8L("Purge, prime tower and time"));
+            if (ImGui::IsItemHovered())
+                imgui.tooltip(_u8L("The rest of the plate's cost: filament flushed or printed into the prime tower and skirt, plus the machine time cost set in the printer settings."),
+                              ImGui::GetFontSize() * 25.f);
+            ImGui::TableNextColumn();
+            ImGui::TableNextColumn();
+            ::sprintf(buf, "%.2f", other);
+            imgui.text(buf);
+        }
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        imgui.text(_u8L("Plate total"));
+        ImGui::TableNextColumn();
+        ImGui::TableNextColumn();
+        ::sprintf(buf, "%.2f", plate_total_cost);
+        imgui.text(buf);
+        ImGui::EndTable();
+    }
+    ImGui::TreePop();
 }
 
 void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canvas_height, int right_margin)
@@ -6283,8 +6364,10 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     default : { assert(false); break; }
     }
 
-    if (wxGetApp().is_editor())
+    if (wxGetApp().is_editor()) {
+        render_cost_by_object(imgui, window_padding, ps.total_cost);
         render_slice_history_legend(imgui, window_padding);
+    }
 
     if (m_viewer.get_view_type() == libvgcode::EViewType::ColorPrint) {
         ImGui::Spacing();

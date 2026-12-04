@@ -288,6 +288,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
                 Vec3d second{ Vec3d::Zero() };
                 // And across the axes, the sums of m x y, m x z and m y z.
                 Vec3d cross{ Vec3d::Zero() };
+                // Filament cost of the mass, at each filament's filament_cost per kg.
+                double cost{ 0. };
 
                 void add(const Sum &other)
                 {
@@ -296,6 +298,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
                     moment += other.moment;
                     second += other.second;
                     cross += other.cross;
+                    cost += other.cost;
                 }
                 // The sum of m x x^T.
                 Matrix3d second_moments() const

@@ -8566,6 +8566,10 @@ int PartPlateList::store_to_3mf_structure(PlateDataPtrs& plate_data_list, bool w
 							CNumericLocalesSetter locales_setter;
 							plate_data_item->gcode_weight =wxString::Format("%.2f", ps.total_weight).ToStdString();
 						}
+						if (ps.total_cost != 0.0) {
+							CNumericLocalesSetter locales_setter;
+							plate_data_item->gcode_cost = wxString::Format("%.4f", ps.total_cost).ToStdString();
+						}
 						plate_data_item->is_support_used = print->is_support_used();
 					} else {
 						BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format("print is null!");
@@ -8649,6 +8653,10 @@ int PartPlateList::load_from_3mf_structure(PlateDataPtrs& plate_data_list, int f
 		PrintStatistics& ps = (dynamic_cast<Print*>(fff_print))->print_statistics();
 		gcode_result->print_statistics.modes[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal)].time = atoi(plate_data_list[i]->gcode_prediction.c_str());
 		ps.total_weight = atof(plate_data_list[i]->gcode_weight.c_str());
+		if (!plate_data_list[i]->gcode_cost.empty()) {
+			CNumericLocalesSetter locales_setter;
+			ps.total_cost = atof(plate_data_list[i]->gcode_cost.c_str());
+		}
 		ps.total_used_filament = 0.f;
 		for (auto filament_item: plate_data_list[i]->slice_filaments_info)
 		{

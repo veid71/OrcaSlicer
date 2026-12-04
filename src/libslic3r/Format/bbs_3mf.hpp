@@ -115,6 +115,8 @@ struct PlateData
     std::string     pattern_bbox_file;
     std::string     gcode_prediction;
     std::string     gcode_weight;
+    // Orca: the plate's total cost, so a reopened sliced project shows it.
+    std::string     gcode_cost;
     std::string     first_layer_time;
     std::string     plate_name;
     std::vector<FilamentInfo> slice_filaments_info;

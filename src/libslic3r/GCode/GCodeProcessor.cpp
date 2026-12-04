@@ -7827,11 +7827,13 @@ void GCodeProcessor::add_object_mass(int filament_id, float volume)
     // the axis pairs xy, xz and yz.
     const auto lhs = [](const Vec3d &v) { return Vec3d(v.x(), v.x(), v.y()); };
     const auto rhs = [](const Vec3d &v) { return Vec3d(v.y(), v.z(), v.z()); };
-    const GCodeProcessorResult::ObjectMass::Sum sum{
+    GCodeProcessorResult::ObjectMass::Sum sum{
         mass, double(volume), 0.5 * mass * (start + end),
         mass / 3. * (start.cwiseProduct(start) + start.cwiseProduct(end) + end.cwiseProduct(end)),
         mass / 6. * (2. * lhs(start).cwiseProduct(rhs(start)) + lhs(start).cwiseProduct(rhs(end)) + lhs(end).cwiseProduct(rhs(start)) +
                      2. * lhs(end).cwiseProduct(rhs(end))) };
+    if (size_t(filament_id) < m_result.filament_costs.size())
+        sum.cost = mass * double(m_result.filament_costs[filament_id]) * 1e-6; // mass in mg, cost per kg
     // Of the bead's center line and its height, as its width is only estimated. Merged, as a wall along an axis is flat.
     BoundingBoxf3 extent;
     extent.merge(start.cwiseMin(end) - half_height);
