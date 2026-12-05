@@ -2327,3 +2327,60 @@ TEST_CASE("The precise outer wall warns where the wall order ignores it", "[Peri
                            { "outermost_wall_control", settings.outermost_wall_control } },
                          "precise_outer_wall") == (settings.warns ? 1 : 0));
 }
+
+// The floor layers are the wave_overhang_floor_layers layers above the waves, which print their walls at the floor
+// wall speed. The shell layers the waves' shadow reaches above and below them are not floor layers.
+TEST_CASE("Only the floor layers above the waves take the floor wall speed", "[Perimeters]")
+{
+    const int floor_layers = 2;
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height",                      0.2 },
+        { "initial_layer_print_height",        0.2 },
+        { "wall_loops",                        2 },
+        { "detect_overhang_wall",              1 },
+        { "wave_overhangs",                    1 },
+        { "wave_overhangs_instead_of_bridges", 1 },
+        { "wave_overhang_floor_layers",        floor_layers },
+        // More than the floor layers, so the shadow reaches past them both ways.
+        { "top_shell_layers",                  4 },
+        { "bottom_shell_layers",               5 },
+    });
+    Print print;
+    init_and_process_print({ slab_on_pillar() }, print, config);
+    const auto layers = print.objects().front()->layers();
+
+    std::vector<bool> floor_walls;
+    for (const Layer *layer : layers) {
+        bool floor = false;
+        const auto check_paths = [&floor](const ExtrusionPaths &paths) {
+            for (const ExtrusionPath &path : paths)
+                floor = floor || path.wave_overhang_floor_perimeter;
+        };
+        for (const LayerRegion *region : layer->regions())
+            for (const ExtrusionEntity *entity : region->perimeters.flatten().entities) {
+                if (const auto *loop = dynamic_cast<const ExtrusionLoop*>(entity))
+                    check_paths(loop->paths);
+                else if (const auto *multi = dynamic_cast<const ExtrusionMultiPath*>(entity))
+                    check_paths(multi->paths);
+                else if (const auto *path = dynamic_cast<const ExtrusionPath*>(entity))
+                    check_paths({ *path });
+            }
+        floor_walls.push_back(floor);
+    }
+
+    // The waves are on the slab's first layer, over the void around the pillar.
+    const auto wave_layer = std::find_if(layers.begin(), layers.end(),
+                                         [](const Layer *layer) { return ! layer->wave_overhang_floor_polygons.empty(); });
+    REQUIRE(wave_layer != layers.end());
+    const size_t wave = size_t(wave_layer - layers.begin());
+    // 4mm of pillar and 2mm of slab at 0.2mm.
+    REQUIRE(wave + floor_layers + 5 < layers.size());
+    for (size_t i = 0; i < layers.size(); ++ i) {
+        CAPTURE(i, wave);
+        if (i > wave && i <= wave + floor_layers)
+            CHECK(floor_walls[i]);
+        else
+            CHECK_FALSE(floor_walls[i]);
+    }
+}

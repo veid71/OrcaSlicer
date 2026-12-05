@@ -1602,6 +1602,9 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "wave_overhang_nozzle_temp"
             || opt_key == "wave_overhang_min_wave_time"
             || opt_key == "wave_overhang_end_retract_length"
+            // Also typed as floor in PrintObject::detect_surfaces_type(), but tag_wave_overhang_perimeters() only ever
+            // sets the floor flags on the walls, so they have to be generated again.
+            || opt_key == "wave_overhang_floor_layers"
             || opt_key == "wave_overhang_floor_perimeter_speed"
             || opt_key == "wave_overhang_floor_speed_ramp"
             || opt_key == "wave_overhang_debug_gcode") {
@@ -1827,9 +1830,7 @@ bool PrintObject::invalidate_state_by_config_options(
                    || opt_key == "skeleton_infill_density"
                    || opt_key == "skin_infill_density"
                    || opt_key == "infill_lock_depth"
-                   || opt_key == "skin_infill_depth"
-            // Orca: the floor layers over the waves are typed in PrintObject::detect_surfaces_type().
-            || opt_key == "wave_overhang_floor_layers") {
+                   || opt_key == "skin_infill_depth") {
             steps.emplace_back(posPrepareInfill);
         } else if (opt_key == "sparse_infill_density") {
             // One likely wants to reslice only when switching between zero infill to simulate boolean difference (subtracting volumes),
@@ -2796,12 +2797,12 @@ void PrintObject::apply_wave_overhang_bridge_suppression()
 // region with wave_overhangs enabled, sets one of two flags so GCode.cpp can apply the per-layer-class wall
 // speed override:
 //   wave_overhang_perimeter        : path lives on a layer that emitted wave traces (floor_polygons non-empty)
-//   wave_overhang_floor_perimeter  : path lives on a layer in the wave shadow but is NOT a wave layer itself
+//   wave_overhang_floor_perimeter  : path lives on one of the wave_overhang_floor_layers layers above a wave layer
 // ==============================================================================================================
 namespace {
 // Recursively flag every leaf ExtrusionPath inside an entity tree. `distance` is the
-// 1-based layer offset from the nearest wave layer below (0 for wave layers themselves
-// and for non-floor layers); consumed by G-code together with
+// 1-based layer offset from the nearest wave layer below (0 for wave layers themselves);
+// consumed by G-code together with
 // wave_overhang_floor_speed_ramp to interpolate floor speed back to normal.
 static void tag_wave_overhang_perimeter_recursive(ExtrusionEntity *ent, bool floor_layer, int8_t distance)
 {
@@ -2843,17 +2844,12 @@ void PrintObject::tag_wave_overhang_perimeters()
             for (size_t idx_layer = range.begin(); idx_layer < range.end(); ++ idx_layer) {
                 m_print->throw_if_canceled();
                 Layer *layer = m_layers[idx_layer];
-                const bool is_wave_layer  = !layer->wave_overhang_floor_polygons.empty();
-                const bool is_floor_layer = !is_wave_layer && !layer->wave_overhang_shadow_polygons.empty();
-                if (!is_wave_layer && !is_floor_layer)
-                    continue;
-                // For floor layers, find the closest wave layer below within the
-                // floor-layer window. The distance is 1-based: 1 = directly above the
-                // wave, 2 = one layer further up, etc. Capped at max_floor_layers
-                // across all regions. 0 stays as "no ramp data" so existing step-function
-                // behaviour is unaffected when the ramp config is 0.
+                const bool is_wave_layer = !layer->wave_overhang_floor_polygons.empty();
+                // A floor layer is one of the max_floor_layers layers above a wave layer: the shadow also reaches
+                // the top shell layers below the waves and the bottom shell layers above them, which are no floor.
+                // The distance is 1-based: 1 = directly above the wave, 2 = one layer further up, etc.
                 int8_t distance = 0;
-                if (is_floor_layer && max_floor_layers > 0) {
+                if (!is_wave_layer && !layer->wave_overhang_shadow_polygons.empty()) {
                     const int search_limit = std::min<int>(max_floor_layers, 127);
                     for (int k = 1; k <= search_limit; ++k) {
                         if ((int)idx_layer - k < 0) break;
@@ -2863,6 +2859,9 @@ void PrintObject::tag_wave_overhang_perimeters()
                         }
                     }
                 }
+                const bool is_floor_layer = distance > 0;
+                if (!is_wave_layer && !is_floor_layer)
+                    continue;
                 for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
                     if (!this->printing_region(region_id).config().wave_overhangs.value)
                         continue;
