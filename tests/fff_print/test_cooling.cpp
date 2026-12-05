@@ -12,6 +12,8 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
+#include "libslic3r/GCode.hpp"
+#include "libslic3r/GCode/CoolingBuffer.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Model.hpp"
@@ -435,4 +437,45 @@ TEST_CASE("Auxiliary fan speeds up on short layers", "[Cooling]")
         CHECK(gcode.find("M106 P2 S204") == std::string::npos);
     else
         CHECK(gcode.find("M106 P2 S204") != std::string::npos);
+}
+
+// A wave overhang marker that overrides only the auxiliary fan leaves the part fan to the
+// other fan requests in its scope, and a malformed main fan value means no override.
+TEST_CASE("Auxiliary fan only wave overhang markers leave the part fan alone", "[Cooling][Regression]")
+{
+    const std::string marker = GENERATE(std::string("-1 50"), std::string("- 50"), std::string("99999999999999999999 50"));
+    CAPTURE(marker);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "auxiliary_fan",                true },
+        { "close_fan_the_first_x_layers", 0 },
+        { "full_fan_speed_layer",         0 },
+        { "fan_min_speed",                60 },
+        { "fan_max_speed",                60 },
+        { "overhang_fan_speed",           100 },
+        { "reduce_fan_stop_start_freq",   true },
+    });
+    config.set_key_value("slow_down_layer_time", new ConfigOptionFloats{1000.});
+    config.set_key_value("fan_cooling_layer_time", new ConfigOptionFloats{2000.});
+    PrintConfig print_config;
+    print_config.apply(config, true);
+    GCode gcodegen;
+    gcodegen.apply_print_config(print_config);
+    gcodegen.writer().set_extruders({ 0 });
+    CoolingBuffer buffer(gcodegen);
+    // The layer starts at the 60% base speed (M106 S153); the overhang inside the wave scope
+    // raises it to 100% (S255) and the wave marker sets the auxiliary fan to 50% (P2 S127).
+    std::string layer = "G1 X0 Y0 F6000\n"
+                        "G1 X20 Y0 E1 F1800\n"
+                        ";_WAVE_OVERHANG_FAN_START " + marker + "\n"
+                        ";_OVERHANG_FAN_START\n"
+                        "G1 X20 Y20 E1 F1800\n"
+                        ";_OVERHANG_FAN_END\n"
+                        ";_WAVE_OVERHANG_FAN_END\n"
+                        "G1 X0 Y20 E1 F1800\n";
+    const std::string gcode = buffer.process_layer(std::move(layer), 3, true);
+    CHECK(gcode.find("M106 S153") != std::string::npos);
+    CHECK(gcode.find("M106 S255") != std::string::npos);
+    CHECK(gcode.find("M106 P2 S127") != std::string::npos);
+    CHECK(gcode.find("M106 S0") == std::string::npos);
 }

@@ -706,20 +706,22 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
             // <main>: 0-100 part-cooling fan %, -1 = no override.
             // <aux>:  0-100 aux fan %, -1 = no override (or absent for legacy markers).
             line.type = CoolingLine::TYPE_WAVE_OVERHANG_FAN_START;
-            const char *p = sline.c_str() + strlen(";_WAVE_OVERHANG_FAN_START");
-            auto skip_ws = [&p]() { while (*p == ' ' || *p == '\t') ++p; };
-            auto parse_int = [&p](int defv) {
-                if (*p == '-' || (*p >= '0' && *p <= '9'))
-                    return atoi(p);
-                return defv;
-            };
-            auto advance_past_token = [&p]() {
-                if (*p == '-') ++p;
-                while (*p >= '0' && *p <= '9') ++p;
+            const char *p   = sline.c_str() + strlen(";_WAVE_OVERHANG_FAN_START");
+            const char *end = sline.c_str() + sline.size();
+            auto skip_ws = [&p, end]() { while (p != end && (*p == ' ' || *p == '\t')) ++p; };
+            // An absent value takes defv; a malformed or out of range one means no override.
+            auto parse_int = [&p, end](int defv) {
+                if (p == end || (*p != '-' && (*p < '0' || *p > '9')))
+                    return defv;
+                int value = -1;
+                if (std::from_chars(p, end, value).ec != std::errc())
+                    value = -1;
+                while (p != end && *p != ' ' && *p != '\t')
+                    ++p;
+                return value;
             };
             skip_ws();
             int main_pct = parse_int(100);
-            advance_past_token();
             skip_ws();
             int aux_pct = parse_int(-1);
             line.wave_overhang_fan_percent     = (main_pct < 0) ? -1 : std::clamp(main_pct, 0, 100);
@@ -1038,6 +1040,7 @@ std::string CoolingBuffer::apply_layer_cooldown(
     int  ironing_fan_speed   = 0; // ORCA: Add support for ironing fan speed control
     // Orca: wave-overhang fan override. Value set from inline marker (per-region),
     // not from filament/extruder config. Always "controlled" while scope is active.
+    // The scope's request flag is set only while the marker overrides the main fan.
     int  wave_overhang_fan_speed = 0;
     // Orca: wave-overhang aux fan override. Tracked separately because the aux fan
     // (M106 P2) bypasses the main need_set_fan deferred-emission path; we emit it
@@ -1284,20 +1287,18 @@ std::string CoolingBuffer::apply_layer_cooldown(
             // Main fan goes through the deferred need_set_fan path; aux fan
             // (M106 P2) is emitted inline because it bypasses the slowdown
             // pipeline that motivated the deferred main-fan emission.
-            if (!fan_speed_change_requests[CoolingLine::TYPE_WAVE_OVERHANG_FAN_START]) {
-                bool any_override = false;
+            // An aux-only marker (main -1) must not raise the main fan's request, or the next
+            // fan update in the scope would apply a stale wave_overhang_fan_speed.
+            if (!fan_speed_change_requests[CoolingLine::TYPE_WAVE_OVERHANG_FAN_START] && !wave_aux_override_active) {
                 if (line->wave_overhang_fan_percent >= 0) {
                     wave_overhang_fan_speed = line->wave_overhang_fan_percent;
                     need_set_fan = true;
-                    any_override = true;
+                    fan_speed_change_requests[CoolingLine::TYPE_WAVE_OVERHANG_FAN_START] = true;
                 }
                 if (line->wave_overhang_aux_fan_percent >= 0 && m_config.auxiliary_fan.value) {
                     new_gcode += GCodeWriter::set_additional_fan(line->wave_overhang_aux_fan_percent);
                     wave_aux_override_active = true;
-                    any_override = true;
                 }
-                if (any_override)
-                    fan_speed_change_requests[CoolingLine::TYPE_WAVE_OVERHANG_FAN_START] = true;
             }
         } else if (line->type & CoolingLine::TYPE_WAVE_OVERHANG_FAN_END) {
             if (fan_speed_change_requests[CoolingLine::TYPE_WAVE_OVERHANG_FAN_START]) {
