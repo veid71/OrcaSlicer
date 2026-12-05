@@ -87,22 +87,23 @@ std::string current_value(const std::string &key, int index, Preset::Type type)
 }
 
 // The whole option's serialized value with the pinned element set to `value`, so editing one extruder's
-// value keeps the others. Throws std::invalid_argument when `value` does not parse or is out of range.
+// value keeps the others. Throws std::invalid_argument, with a translated UTF-8 message, when `value` does not
+// parse or is out of range.
 std::string full_value(const std::string &key, int index, Preset::Type type, const std::string &value)
 {
     const ConfigOptionDef *def = print_config_def.get(key);
     const ConfigOption    *opt = current_option(key, type);
     if (def == nullptr || opt == nullptr)
-        throw std::invalid_argument("unknown setting");
+        throw std::invalid_argument(_u8L("The selected preset does not have this setting."));
     std::unique_ptr<ConfigOption> element(def->create_empty_option());
     if (!element->deserialize(value))
-        throw std::invalid_argument("cannot parse the value");
+        throw std::invalid_argument(_u8L("The value is not in the format this setting expects."));
     if (def->type == coFloat || def->type == coFloats || def->type == coInt || def->type == coInts || def->type == coPercent || def->type == coPercents) {
         double number = 0.;
         try {
             number = std::stod(value);
         } catch (const std::exception &) {
-            throw std::invalid_argument("not a number");
+            throw std::invalid_argument(_u8L("The value must be a number."));
         }
         if (number < def->min || number > def->max)
             throw std::invalid_argument(into_u8(format_wxstr(_L("The value must be between %1% and %2%."), def->min, def->max)));
@@ -113,7 +114,7 @@ std::string full_value(const std::string &key, int index, Preset::Type type, con
     auto                         *vec = static_cast<ConfigOptionVectorBase *>(whole.get());
     const size_t                  i   = size_t(std::max(index, 0));
     if (i >= vec->size())
-        throw std::invalid_argument("no such extruder");
+        throw std::invalid_argument(_u8L("The extruder or nozzle this setting was pinned for no longer exists."));
     vec->set_at(element.get(), i, 0);
     return whole->serialize();
 }
@@ -175,7 +176,8 @@ void PinnedSettingsPanel::rebuild(const std::vector<std::pair<std::string, Prese
             // TRN %1% is a setting name, %2% the number of the extruder or nozzle it is set for.
             label = format_wxstr(_L("%1% (#%2%)"), label, index + 1);
         if (!def->sidetext.empty())
-            label += " (" + _L(def->sidetext.c_str()) + ")";
+            // TRN %1% is a setting name, %2% its unit, such as "mm/s".
+            label = format_wxstr(_L("%1% (%2%)"), label, _L(def->sidetext.c_str()));
         row.label = new wxStaticText(this, wxID_ANY, label);
         row.label->SetToolTip(_L(def->tooltip.c_str()));
 

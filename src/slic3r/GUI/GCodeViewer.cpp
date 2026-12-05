@@ -4612,7 +4612,8 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
         for (const auto &[plate_index, plate_cost] : cost_per_plate) {
             ImGui::Dummy({ window_padding * 3, window_padding });
             ImGui::SameLine();
-            imgui.text(format(_u8L("Plate %1%"), plate_index + 1) + ":");
+            // TRN Label of a plate's cost in the total estimation of all plates. %1% is the plate number.
+            imgui.text(format(_u8L("Plate %1%:"), plate_index + 1));
             ImGui::SameLine();
             ::sprintf(buf, "%.2f", plate_cost);
             imgui.text(buf);

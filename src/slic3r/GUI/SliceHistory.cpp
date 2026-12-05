@@ -69,15 +69,20 @@ std::string option_label(const std::string &key)
         return key;
     std::string label = _u8L(def->label.c_str());
     if (!def->category.empty() && (def->label == "Speed" || def->label == "Acceleration" || def->label == "Jerk"))
-        label = _u8L(def->category.c_str()) + " " + label;
+        // TRN %1% is a settings category, %2% a setting in it: "Speed", "Acceleration" or "Jerk".
+        label = format(_u8L_CONTEXT("%1% %2%", "Setting in category"), _u8L(def->category.c_str()), label);
     return label;
 }
 
 std::string shorten(std::string value)
 {
     constexpr size_t kMax = 28;
-    if (value.size() > kMax)
-        value = value.substr(0, kMax - 3) + "...";
+    if (value.size() > kMax) {
+        size_t cut = kMax - 3;
+        while (cut > 0 && (static_cast<unsigned char>(value[cut]) & 0xC0) == 0x80) // inside a UTF-8 character
+            --cut;
+        value = value.substr(0, cut) + "...";
+    }
     return value;
 }
 
@@ -499,9 +504,11 @@ void render_slice_history_legend(ImGuiWrapper &imgui, float window_padding)
             ImGui::TableNextColumn();
             std::string when = clock_time(rec.when);
             if (rec.seq == orig->seq)
-                when += " (" + _u8L("original") + ")";
+                // TRN %1% is the time a slice was made, in the slice history of the preview.
+                when = format(_u8L("%1% (original)"), when);
             else if (rec.seq == cur->seq)
-                when += " (" + _u8L("current") + ")";
+                // TRN %1% is the time a slice was made, in the slice history of the preview.
+                when = format(_u8L("%1% (current)"), when);
             ImGuiWrapper::text(when);
             if (ImGui::IsItemHovered() && rec.seq != orig->seq) {
                 const std::vector<SettingChange> &changes = history.compare(*orig, rec).changes;

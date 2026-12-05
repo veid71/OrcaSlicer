@@ -170,7 +170,7 @@ public:
         sizer->Add(where, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(10));
 
         auto *row = new wxBoxSizer(wxHORIZONTAL);
-        row->Add(new wxStaticText(this, wxID_ANY, _L("Result") + ":"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
+        row->Add(new wxStaticText(this, wxID_ANY, _L("Result:")), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
         m_kind = new ::ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(260), -1), 0, nullptr, wxCB_READONLY);
         for (const ResultKind &kind : result_kinds())
             m_kind->Append(_L(kind.label));
@@ -178,7 +178,7 @@ public:
         row->Add(m_kind, 1, wxEXPAND);
         sizer->Add(row, 0, wxEXPAND | wxALL, FromDIP(10));
 
-        sizer->Add(new wxStaticText(this, wxID_ANY, _L("Notes") + ":"), 0, wxLEFT | wxRIGHT, FromDIP(10));
+        sizer->Add(new wxStaticText(this, wxID_ANY, _L("Notes:")), 0, wxLEFT | wxRIGHT, FromDIP(10));
         m_notes = new wxTextCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(420), FromDIP(140)), wxTE_MULTILINE);
         sizer->Add(m_notes, 1, wxEXPAND | wxALL, FromDIP(10));
 
@@ -272,28 +272,36 @@ std::string format_entry(const json &e)
     text += std::string(when) + "  " + kind_label(e.value("result", std::string("other")));
     text += "  -  " + e.value("project", std::string()) + ", " + format(_u8L("plate %1%"), e.value("plate", 1));
     text += "\n    " + format(_u8L("Layer %1% (Z %2% mm)"), e.value("layer", 0), e.value("z", 0.));
-    text += "\n    " + _u8L("Printer") + ": " + e.value("printer", std::string()) + "   " + _u8L("Process") + ": " + e.value("process", std::string());
+    // TRN In the print log. %1% is the printer preset, %2% the process preset.
+    text += "\n    " + format(_u8L("Printer: %1%   Process: %2%"), e.value("printer", std::string()), e.value("process", std::string()));
     if (e.contains("filament") && e["filament"].is_array()) {
         std::string filaments;
         for (const json &f : e["filament"])
             if (f.is_string())
                 filaments += (filaments.empty() ? "" : ", ") + f.get<std::string>();
-        text += "\n    " + _u8L("Filament") + ": " + filaments;
+        // TRN In the print log. %1% lists the filament presets.
+        text += "\n    " + format(_u8L("Filament: %1%"), filaments);
     }
     if (e.contains("print_time_s") && e["print_time_s"].is_number())
-        text += "\n    " + _u8L("Time") + ": " + short_time(get_time_dhms(e["print_time_s"].get<float>())) + "   " +
-                (e.contains("weight_g") && e["weight_g"].is_number() ? format("%.1f g", e["weight_g"].get<double>()) : std::string());
+        // TRN In the print log. %1% is the print time, %2% the filament weight, such as "12.3 g", or empty.
+        text += "\n    " + format(_u8L("Time: %1%   %2%"), short_time(get_time_dhms(e["print_time_s"].get<float>())),
+                                    e.contains("weight_g") && e["weight_g"].is_number() ? format("%.1f g", e["weight_g"].get<double>()) : std::string());
     const std::string notes = e.value("notes", std::string());
     if (!notes.empty())
-        text += "\n    " + _u8L("Notes") + ": " + notes;
+        // TRN In the print log. %1% is the user's notes on a print.
+        text += "\n    " + format(_u8L("Notes: %1%"), notes);
     if (e.contains("changed_settings") && e["changed_settings"].is_object() && !e["changed_settings"].empty()) {
-        text += "\n    " + _u8L("Changed from system presets") + ":";
+        text += "\n    " + _u8L("Changed from system presets:");
         for (auto it = e["changed_settings"].begin(); it != e["changed_settings"].end(); ++it) {
             const ConfigOptionDef *def   = print_config_def.get(it.key());
             const std::string      label = def != nullptr && !def->label.empty() ? _u8L(def->label.c_str()) : it.key();
             std::string            value = it.value().is_string() ? it.value().get<std::string>() : it.value().dump();
-            if (value.size() > 60)
-                value = value.substr(0, 57) + "...";
+            if (value.size() > 60) {
+                size_t cut = 57;
+                while (cut > 0 && (static_cast<unsigned char>(value[cut]) & 0xC0) == 0x80) // inside a UTF-8 character
+                    --cut;
+                value = value.substr(0, cut) + "...";
+            }
             text += "\n        " + label + " = " + value;
         }
     }
