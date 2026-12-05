@@ -1426,10 +1426,13 @@ bool MoonrakerPrinterAgent::fetch_device_info(const std::string&           base_
         return false;
     }
 
+    // Read type-checked, as a reply of the wrong shape must not throw into the caller (the GUI thread for a filament sync)
     nlohmann::json result = json.contains("result") ? json["result"] : json;
-    info.dev_name         = result.value("machine_name", result.value("hostname", ""));
-    info.version          = result.value("moonraker_version", "");
-    info.klippy_state     = result.value("klippy_state", "");
+    info.dev_name         = safe_json_string(result, "machine_name");
+    if (info.dev_name.empty())
+        info.dev_name = safe_json_string(result, "hostname");
+    info.version      = safe_json_string(result, "moonraker_version");
+    info.klippy_state = safe_json_string(result, "klippy_state");
 
     return true;
 }
@@ -2198,7 +2201,8 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload_locked() const
 
     // Map Moonraker state to Bambu stage numbers
     int mc_print_stage = 0;
-    if (status_cache.contains("print_stats") && status_cache["print_stats"].contains("state")) {
+    if (status_cache.contains("print_stats") && status_cache["print_stats"].contains("state") &&
+        status_cache["print_stats"]["state"].is_string()) {
         std::string mr_state = status_cache["print_stats"]["state"].get<std::string>();
         if (mr_state == "printing")
             mc_print_stage = 1;
@@ -2226,7 +2230,8 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload_locked() const
     const bool storage = has_storage.load();
     payload["print"]["sdcard"] = storage;
     int home_flag = (storage ? DevStorage::HAS_SDCARD_NORMAL : DevStorage::NO_SDCARD) << 8;
-    if (status_cache.contains("toolhead") && status_cache["toolhead"].contains("homed_axes")) {
+    if (status_cache.contains("toolhead") && status_cache["toolhead"].contains("homed_axes") &&
+        status_cache["toolhead"]["homed_axes"].is_string()) {
         std::string homed = status_cache["toolhead"]["homed_axes"].get<std::string>();
         if (homed.find('X') != std::string::npos)
             home_flag |= 1; // bit 0

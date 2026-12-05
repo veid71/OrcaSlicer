@@ -143,6 +143,15 @@ protected:
     }
 };
 
+// Queries the printer's device info directly
+class InfoAgent : public MoonrakerPrinterAgent
+{
+public:
+    using MoonrakerPrinterAgent::MoonrakerPrinterAgent;
+    using MoonrakerPrinterAgent::fetch_device_info;
+    using MoonrakerPrinterAgent::MoonrakerDeviceInfo;
+};
+
 class StreamAgent : public ConnectAgent
 {
 public:
@@ -254,6 +263,13 @@ public:
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_disk_usage = std::move(disk_usage);
+    }
+
+    // The result of /server/info. Null leaves the endpoint unanswered.
+    void set_server_info(nlohmann::json result)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_server_info = std::move(result);
     }
 
     // The multipart body of the last file upload.
@@ -397,6 +413,9 @@ private:
             }
             response.result(http::status::ok);
             response.body() = nlohmann::json{{"result", result}}.dump();
+        } else if (request.target() == "/server/info" && !server_info().is_null()) {
+            response.result(http::status::ok);
+            response.body() = nlohmann::json{{"result", server_info()}}.dump();
         } else if (request.target() == "/server/files/upload") {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_upload = request.body();
@@ -474,6 +493,12 @@ private:
         m_changed.wait(lock, [this] { return m_released; });
     }
 
+    nlohmann::json server_info()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_server_info;
+    }
+
     bool wait_for_release(std::chrono::milliseconds timeout)
     {
         std::unique_lock<std::mutex> lock(m_mutex);
@@ -496,6 +521,7 @@ private:
     int m_close_frames  = 0;
     bool m_released     = false;
     nlohmann::json m_disk_usage = {{"total", 8e9}, {"used", 2e9}, {"free", 6e9}};
+    nlohmann::json m_server_info;
     std::string m_upload;
     std::string m_script;
 };
@@ -635,6 +661,23 @@ private:
 };
 
 } // namespace
+
+TEST_CASE("A device info reply with fields of the wrong type is read without throwing", "[MoonrakerPrinterAgent][Discovery]")
+{
+    FakePrinter printer(Behavior::AnswersPings);
+    printer.set_server_info({{"machine_name", 42}, {"hostname", "qidi-xmax3"}, {"moonraker_version", nullptr}, {"klippy_state", "ready"}});
+    InfoAgent agent("");
+    InfoAgent::MoonrakerDeviceInfo info;
+    std::string error;
+
+    bool fetched = false;
+    REQUIRE_NOTHROW(fetched = agent.fetch_device_info(printer.base_url(), "", info, error, {}));
+    REQUIRE(fetched);
+    // The machine name is not a string, so the host name names the printer
+    CHECK(info.dev_name == "qidi-xmax3");
+    CHECK(info.version.empty());
+    CHECK(info.klippy_state == "ready");
+}
 
 TEST_CASE("Moonraker discovery waits for a complete device identity", "[MoonrakerPrinterAgent][Discovery]")
 {
