@@ -28,3 +28,12 @@ jobs:
       arch: x64
       compiler: clang
     secrets: inherit
+
+  unit_tests_windows:
+    name: Windows x64 unit tests
+    needs: build_windows
+    if: ${{ !cancelled() && needs.build_windows.result == 'success' }}
+    uses: ./.github/workflows/unit_tests.yml
+    with:
+      os: windows-latest
+      artifact: ${{ github.sha }}-tests-windows-x64
