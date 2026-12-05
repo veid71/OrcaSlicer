@@ -282,6 +282,26 @@ void PinnedSettingsPanel::apply(const Row &row, const std::string &value)
     });
 }
 
+void PinnedSettingsPanel::msw_rescale()
+{
+    GetSizer()->GetItem(m_title)->SetBorder(FromDIP(10));
+    GetSizer()->GetItem(m_grid)->SetBorder(FromDIP(10));
+    m_grid->SetVGap(FromDIP(4));
+    m_grid->SetHGap(FromDIP(8));
+    for (const Row &row : m_rows) {
+        if (auto *cb = dynamic_cast<::CheckBox *>(row.editor))
+            cb->Rescale();
+        else if (auto *combo = dynamic_cast<::ComboBox *>(row.editor)) {
+            combo->Rescale();
+            combo->SetMinSize(wxSize(FromDIP(120), -1));
+        } else if (auto *input = dynamic_cast<::TextInput *>(row.editor)) {
+            input->Rescale();
+            input->SetMinSize(wxSize(FromDIP(120), -1));
+        }
+    }
+    Layout();
+}
+
 void PinnedSettingsPanel::sys_color_changed()
 {
     SetBackgroundColour(GetParent()->GetBackgroundColour());

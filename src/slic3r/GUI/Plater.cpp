@@ -5607,6 +5607,8 @@ void Sidebar::msw_rescale()
     p->m_search_item->Rescale();
     p->m_search_item->GetTextCtrl()->SetSize(wxSize(-1, FromDIP(16)));
     p->m_search_bar->Layout();
+    if (p->m_pinned_settings != nullptr)
+        p->m_pinned_settings->msw_rescale();
 
     // BBS
 #if 0

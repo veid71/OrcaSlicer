@@ -23,6 +23,7 @@ public:
     // Re-reads the pins and the values, after the next event loop pass; cheap to call often.
     void request_refresh();
     void sys_color_changed();
+    void msw_rescale();
 
 private:
     struct Row
