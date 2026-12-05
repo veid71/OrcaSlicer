@@ -205,6 +205,9 @@ void PinnedSettingsPanel::rebuild(const std::vector<std::pair<std::string, Prese
         } else {
             auto *input  = new ::TextInput(this, wxEmptyString, "", "", wxDefaultPosition, wxSize(FromDIP(120), -1), wxTE_PROCESS_ENTER);
             auto  commit = [this, pin = pin, input]() {
+                // Rebuilding the rows destroys the editors, which may still have the focus.
+                if (input->IsBeingDeleted())
+                    return;
                 const std::string value = into_u8(input->GetTextCtrl()->GetValue());
                 for (const Row &r : m_rows)
                     if (r.pin == pin && value != current_value(r.opt_key, r.index, r.type) && m_rejected != pin + "=" + value)
