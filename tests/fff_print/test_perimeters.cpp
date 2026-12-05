@@ -1818,13 +1818,7 @@ void slice_block(Print &print, Model &model, const DynamicPrintConfig &config_in
     print.process();
 }
 
-const Layer *layer_at(const Print &print, double print_z)
-{
-    for (const Layer *layer : print.objects().front()->layers())
-        if (std::abs(layer->print_z - print_z) < 1e-4)
-            return layer;
-    return nullptr;
-}
+// layer_at() is defined above.
 
 // What the walls of one layer look like across the modifier's boundary, which is the block's middle.
 struct BlockWalls {
