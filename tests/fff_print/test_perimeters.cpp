@@ -2272,3 +2272,58 @@ TEST_CASE("A modifier that only changes wave overhangs, brick layers or the oute
             ++ walled_regions;
     CHECK(walled_regions == 2);
 }
+
+namespace {
+
+// The warnings slicing gives about `opt_key` for a cube with these settings.
+long warnings_about(std::initializer_list<ConfigBase::SetDeserializeItem> settings, const std::string &opt_key)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    // The default config fails validation on relative extrusion without a G92 E0 at each layer.
+    config.set_deserialize_strict({ { "use_relative_e_distances", false } });
+    config.set_deserialize_strict(settings);
+    Print print;
+    Model model;
+    init_print({ cube(20.) }, print, model, config);
+    std::vector<StringObjectException> warnings;
+    const StringObjectException error = print.validate(&warnings);
+    INFO(error.string);
+    REQUIRE(error.string.empty());
+    return long(std::count_if(warnings.begin(), warnings.end(),
+                              [&opt_key](const StringObjectException &warning) { return warning.opt_key == opt_key; }));
+}
+
+} // namespace
+
+// Odd-even alternates the walls from three walls up, the other wall orders need no minimum.
+TEST_CASE("Only the odd-even wall order warns about too few walls", "[Perimeters]")
+{
+    struct Settings {
+        const char *wall_sequence;
+        int         wall_loops;
+        bool        warns;
+    };
+    const Settings settings = GENERATE(values<Settings>({
+        { "odd-even wall", 2, true }, { "odd-even wall", 3, false },
+        { "inner-outer-inner wall", 2, false }, { "inner wall/outer wall", 1, false } }));
+    CAPTURE(settings.wall_sequence, settings.wall_loops);
+    CHECK(warnings_about({ { "wall_sequence", settings.wall_sequence }, { "wall_loops", settings.wall_loops } }, "wall_loops") ==
+          (settings.warns ? 1 : 0));
+}
+
+// The precise outer wall applies to the inner/outer wall order, and to odd-even when it keeps the outer wall last.
+TEST_CASE("The precise outer wall warns where the wall order ignores it", "[Perimeters]")
+{
+    struct Settings {
+        const char *wall_sequence;
+        bool        outermost_wall_control;
+        bool        warns;
+    };
+    const Settings settings = GENERATE(values<Settings>({
+        { "inner wall/outer wall", false, false }, { "odd-even wall", true, false }, { "odd-even wall", false, true },
+        { "outer wall/inner wall", true, true }, { "inner-outer-inner wall", true, true } }));
+    CAPTURE(settings.wall_sequence, settings.outermost_wall_control);
+    CHECK(warnings_about({ { "wall_loops", 5 }, { "precise_outer_wall", true }, { "wall_sequence", settings.wall_sequence },
+                           { "outermost_wall_control", settings.outermost_wall_control } },
+                         "precise_outer_wall") == (settings.warns ? 1 : 0));
+}

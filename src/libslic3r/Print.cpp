@@ -3232,21 +3232,17 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             };
             check_extruder(0); // TODO: check used extruder variants
 
-            // check minimum walls
-            if (m_default_region_config.wall_loops < 3 &&
-                    (m_default_region_config.wall_sequence == WallSequence::OddEven ||
-                    m_default_region_config.wall_sequence == WallSequence::InnerOuterInner)) {
-                WallSequence _wall_sequence = m_default_region_config.wall_sequence;
-                motion_warning.string = format(L("The number of perimeters is %d, which is not enough for a full-fledged generation in the %s order.\n"
-                                         "Minimum is 3. %s"
-                                         "Otherwise, make sure that the order of the walls matches the desired result. "), m_default_region_config.wall_loops,
-                                         _wall_sequence == WallSequence::InnerOuterInner ? L("Inner/Outer/Inner") : L("Odd-Even"),
-                                         _wall_sequence == WallSequence::InnerOuterInner ? "" : L("To ensure rigidity and solidity, it is recommended to use 5 or more perimeters. "));
-                motion_warning.opt_key = "wall_loops";
-            }
+            // Odd-even needs three walls to alternate them. A warning of its own, not to replace the motion warning.
+            if (m_default_region_config.wall_loops < 3 && m_default_region_config.wall_sequence == WallSequence::OddEven)
+                warn(L("The Odd-Even wall order needs at least 3 walls to alternate them, and 5 or more are recommended for strength."),
+                     "wall_loops");
 
             // check wall sequence and precise outer wall
-            if (m_default_region_config.precise_outer_wall && m_default_region_config.wall_sequence != WallSequence::InnerOuter)
+            if (m_default_region_config.precise_outer_wall && m_default_region_config.wall_sequence == WallSequence::OddEven) {
+                if (!m_default_region_config.outermost_wall_control)
+                    warn(L("The precise wall option will be ignored for the odd-even wall sequence without outermost wall control."),
+                         "precise_outer_wall");
+            } else if (m_default_region_config.precise_outer_wall && m_default_region_config.wall_sequence != WallSequence::InnerOuter)
                 warn(L("The precise wall option will be ignored for outer-inner or inner-outer-inner wall sequences."), "precise_outer_wall");
 
             // Brick layers raise the inner walls with an odd index, so the first inner wall is raised. Outermost wall
