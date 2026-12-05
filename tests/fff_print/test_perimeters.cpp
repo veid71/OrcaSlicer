@@ -2231,3 +2231,44 @@ TEST_CASE("Brick layers keep the first and the last layer of the object flat", "
     CHECK_FALSE(layers[last].raised);
     CHECK(layers[last].multipliers.empty());
 }
+
+// A modifier over half a block that changes only how the walls are printed gets walls of its own: merged into the
+// block's, they would be printed with the block's settings.
+TEST_CASE("A modifier that only changes wave overhangs, brick layers or the outermost wall gets walls of its own", "[Perimeters]")
+{
+    const std::pair<const char *, bool> setting = GENERATE(values<std::pair<const char *, bool>>({
+        { "wave_overhangs", true }, { "staggered_perimeters", true }, { "outermost_wall_control", false } }));
+    CAPTURE(setting.first, setting.second);
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height",               0.2 },
+        { "initial_layer_print_height", 0.2 },
+        { "wall_loops",             3 },
+        { "wave_overhangs",         false },
+        { "staggered_perimeters",   false },
+        { "outermost_wall_control", true },
+    });
+    Model model;
+    ModelObject *object = model.add_object();
+    object->name = "block.stl";
+    object->add_volume(TriangleMesh(its_make_cube(20., 20., 5.)), ModelVolumeType::MODEL_PART, false);
+    ModelVolume *modifier = object->add_volume(TriangleMesh(its_make_cube(10., 30., 5.)), ModelVolumeType::PARAMETER_MODIFIER, false);
+    modifier->set_offset(Vec3d(10., -5., 0.));
+    modifier->config.set(setting.first, setting.second);
+    object->add_instance();
+    object->ensure_on_bed();
+    Print print;
+    print.auto_assign_extruders(object);
+    print.apply(model, config);
+    print.set_status_silent();
+    print.process();
+
+    const Layer *layer = layer_at(print, 2.6);
+    REQUIRE(layer != nullptr);
+    size_t walled_regions = 0;
+    for (const LayerRegion *region : layer->regions())
+        if (! region->perimeters.empty())
+            ++ walled_regions;
+    CHECK(walled_regions == 2);
+}
