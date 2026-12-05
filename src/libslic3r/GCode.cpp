@@ -8423,7 +8423,7 @@ LayerResult GCode::process_layer(
     // below the threshold, pad with G4 so the wave bed has time to solidify
     // before the next layer lands on it.
     if (m_wave_layer_accumulated_time > 0.) {
-        const double min_layer_time = m_config.wave_overhang_min_layer_time.value;
+        const double min_layer_time = m_wave_layer_min_time;
         if (min_layer_time > 0. && m_wave_layer_accumulated_time < min_layer_time) {
             const double dwell_ms = (min_layer_time - m_wave_layer_accumulated_time) * 1000.;
             char buf[96];
@@ -8436,6 +8436,7 @@ LayerResult GCode::process_layer(
     } else {
         result.gcode = std::move(gcode);
     }
+    m_wave_layer_min_time = 0.;
     result.cooling_buffer_flush = object_layer || raft_layer || last_layer;
     return result;
 }
@@ -10830,6 +10831,8 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         const double path_length_mm = unscale<double>(path.length());
         const double region_time_s  = path_length_mm / wave_speed;
         m_wave_layer_accumulated_time += region_time_s;
+        // m_config is the config of the region printing this path, not of the one printed last on the layer.
+        m_wave_layer_min_time = std::max(m_wave_layer_min_time, m_config.wave_overhang_min_layer_time.value);
 
         const double min_wave_time = m_config.wave_overhang_min_wave_time.value;
         if (min_wave_time > 0. && region_time_s < min_wave_time) {

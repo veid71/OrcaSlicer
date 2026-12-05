@@ -893,6 +893,8 @@ protected:
     // Orca: accumulated wave-extrusion time on the current layer (seconds).
     // Used by wave_overhang_min_layer_time; reset at each layer change.
     double                              m_wave_layer_accumulated_time = 0.;
+    // Orca: the largest wave_overhang_min_layer_time of the regions that printed those waves.
+    double                              m_wave_layer_min_time = 0.;
 
     std::unique_ptr<CoolingBuffer>      m_cooling_buffer;
     std::unique_ptr<SpiralVase>         m_spiral_vase;
