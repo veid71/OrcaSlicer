@@ -1,6 +1,7 @@
 #ifndef slic3r_Moonraker_hpp_
 #define slic3r_Moonraker_hpp_
 
+#include <cstddef>
 #include <functional>
 #include <string>
 #include <wx/string.h>
@@ -51,8 +52,9 @@ public:
     bool get_storage(wxArrayString &storage_path, wxArrayString &storage_name) const override;
     // GET an endpoint relative to the host, e.g. "server/files/list?root=config", into `body`.
     // Blocking; call it from a worker thread. `cancelled`, when given, is polled during the transfer.
+    // A body larger than `size_limit` bytes fails the request; 0 keeps Http's default limit.
     bool get(const std::string &path, std::string &body, wxString &error, long timeout_max_s = 20,
-             std::function<bool()> cancelled = {}) const;
+             std::function<bool()> cancelled = {}, size_t size_limit = 0) const;
     const std::string& get_apikey() const { return m_apikey; }
     const std::string& get_cafile() const { return m_cafile; }
 

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <exception>
 #include <utility>
 
@@ -35,6 +36,12 @@ namespace Slic3r {
 namespace GUI {
 
 namespace {
+
+// Largest replies accepted from the printer. A Klipper config query or a file listing is far below
+// the JSON limit; a .stdata recording is zstd-compressed JSON samples, a few tens of KB per second
+// of recording, so its limit leaves room for very long profiles.
+constexpr size_t JSON_SIZE_LIMIT   = 16 * 1024 * 1024;
+constexpr size_t STDATA_SIZE_LIMIT = 256 * 1024 * 1024;
 
 // Distinct on both the light and the dark background.
 const wxColour MOTOR_COLOURS[2] = { wxColour(0xE6, 0x7E, 0x22), wxColour(0x34, 0x98, 0xDB) };
@@ -838,7 +845,7 @@ void ShakeTuneImportDialog::fetch_printer()
             auto     cancelled = [&ctl] { return ctl.was_canceled(); };
             wxString error;
             std::string body;
-            if (host->get("printer/objects/query?configfile=settings", body, error, 20, cancelled)) {
+            if (host->get("printer/objects/query?configfile=settings", body, error, 20, cancelled, JSON_SIZE_LIMIT)) {
                 ShakeTune::KlipperMotion motion;
                 std::string              parse_error;
                 if (ShakeTune::parse_klipper_motion(body, motion, parse_error))
@@ -847,7 +854,7 @@ void ShakeTuneImportDialog::fetch_printer()
             if (ctl.was_canceled())
                 return;
             body.clear();
-            if (!host->get("server/files/list?root=config", body, error, 20, cancelled)) {
+            if (!host->get("server/files/list?root=config", body, error, 20, cancelled, JSON_SIZE_LIMIT)) {
                 result->error = into_u8(error);
                 return;
             }
@@ -906,7 +913,7 @@ void ShakeTuneImportDialog::analyse_remote(size_t index)
         [host = m_host, result, path, max_freq, kinematics](Job::Ctl &ctl) {
             wxString    error;
             std::string bytes;
-            if (!host->get(config_file_url(path), bytes, error, 300, [&ctl] { return ctl.was_canceled(); })) {
+            if (!host->get(config_file_url(path), bytes, error, 300, [&ctl] { return ctl.was_canceled(); }, STDATA_SIZE_LIMIT)) {
                 result->error = into_u8(error);
                 return;
             }

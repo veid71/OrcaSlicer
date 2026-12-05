@@ -112,11 +112,13 @@ bool Moonraker::test(wxString &msg) const
 }
 
 bool Moonraker::get(const std::string &path, std::string &body, wxString &error, long timeout_max_s,
-                    std::function<bool()> cancelled) const
+                    std::function<bool()> cancelled, size_t size_limit) const
 {
     bool res  = true;
     auto http = Http::get(make_url(path));
     set_auth(http);
+    if (size_limit > 0)
+        http.size_limit(size_limit);
     http.timeout_connect(5)
         .timeout_max(timeout_max_s)
         .on_error([&](std::string reply, std::string err, unsigned status) {
