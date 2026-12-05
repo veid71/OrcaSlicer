@@ -13,6 +13,7 @@
 #include <boost/algorithm/string/trim.hpp>
 #include <boost/algorithm/string/case_conv.hpp>
 #include <boost/log/trivial.hpp>
+#include <algorithm>
 #include <cctype>
 #include "libslic3r/Preset.hpp"
 #include <map>
@@ -52,6 +53,9 @@ std::string find_filament_id_by_name(const PresetCollection& filaments, const st
     }
     return "";
 }
+
+// The firmware has 4 Boxes of 4 slots at most (slot0 to slot15)
+constexpr int max_box_count = 4;
 
 } // anonymous namespace
 
@@ -95,7 +99,7 @@ bool QidiPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode 
     bool                     slots_ok  = false;
     try {
         slots_ok = fetch_slot_info(device_info.base_url, device_info.api_key, dict, series_id, trays, box_count, error);
-    } catch (const nlohmann::json::exception& e) {
+    } catch (const std::exception& e) {
         // A slot value of an unexpected type fails the sync instead of escaping to the UI
         error = e.what();
     }
@@ -158,6 +162,16 @@ nlohmann::json QidiPrinterAgent::print_start_request(const PrintParams& params, 
     return request;
 }
 
+int QidiPrinterAgent::box_count_from_variables(const nlohmann::json& variables)
+{
+    // A printer that does not report box_count has one Box
+    const auto value = variables.value("box_count", nlohmann::json(1));
+    if (!value.is_number()) {
+        return 0;
+    }
+    return int(std::clamp(value.get<double>(), 0., double(max_box_count)));
+}
+
 bool QidiPrinterAgent::fetch_slot_info(const std::string&        base_url,
                                        const std::string&        api_key,
                                        const QidiFilamentDict&   dict,
@@ -167,7 +181,7 @@ bool QidiPrinterAgent::fetch_slot_info(const std::string&        base_url,
                                        std::string&              error)
 {
     std::string url = join_url(base_url, "/printer/objects/query?save_variables=variables&multi_color_controller=box");
-    for (int i = 0; i < 16; ++i) {
+    for (int i = 0; i < max_box_count * 4; ++i) {
         url += "&box_stepper%20slot" + std::to_string(i) + "=runout_button";
     }
 
@@ -217,10 +231,7 @@ bool QidiPrinterAgent::fetch_slot_info(const std::string&        base_url,
     auto& variables = json["result"]["status"]["save_variables"]["variables"];
     auto& status    = json["result"]["status"];
 
-    box_count = variables.value("box_count", 1);
-    if (box_count < 0) {
-        box_count = 0;
-    }
+    box_count = box_count_from_variables(variables);
 
     const int max_slots = box_count * 4;
     trays.clear();

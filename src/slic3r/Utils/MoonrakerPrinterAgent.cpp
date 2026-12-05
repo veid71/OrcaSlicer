@@ -63,6 +63,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <climits>
 #include <cstdint>
 #include <cstring>
 #include <cctype>
@@ -635,7 +636,9 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
     unsigned long tray_exist_bits = 0;
 
     for (int ams_id = 0; ams_id < ams_count; ++ams_id) {
-        ams_exist_bits |= (1 << ams_id);
+        // Units past the width of the bit mask still get their trays, they just have no exist bit
+        if (ams_id < int(sizeof(ams_exist_bits) * CHAR_BIT))
+            ams_exist_bits |= (1UL << ams_id);
 
         nlohmann::json ams_unit = nlohmann::json::object();
         ams_unit["id"] = std::to_string(ams_id);
@@ -663,7 +666,8 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
             tray_json["tag_uid"] = "0000000000000000";
 
             if (tray && tray->has_filament) {
-                tray_exist_bits |= (1 << slot_index);
+                if (slot_index < int(sizeof(tray_exist_bits) * CHAR_BIT))
+                    tray_exist_bits |= (1UL << slot_index);
 
                 tray_json["tray_info_idx"] = tray->tray_info_idx;
                 tray_json["tray_type"] = tray->tray_type;

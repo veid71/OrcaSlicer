@@ -35,6 +35,8 @@ public:
                                     const std::string& preset_type,
                                     const std::string& slot_name,
                                     const std::string& slot_type);
+    // The number of Boxes the save_variables report, limited to the 4 Boxes (16 slots) the firmware supports
+    static int box_count_from_variables(const nlohmann::json& variables);
 
 protected:
     // Saves the Box slot picked for each filament in the print dialog, then starts the print through Moonraker

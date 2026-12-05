@@ -82,3 +82,17 @@ TEST_CASE("A Box slot's filament name does not match a preset for a different ma
     CHECK_FALSE(QidiPrinterAgent::preset_matches_slot("QIDI PETG Tough @Qidi X-Max 4 0.4 nozzle", "PETG", "QIDI PETG Tough", "PLA"));
     CHECK_FALSE(QidiPrinterAgent::preset_matches_slot("QIDI PETG Tough", "PETG", "QIDI PETG Tough", ""));
 }
+
+TEST_CASE("The Box count is limited to the Boxes the firmware supports", "[QidiPrinterAgent]")
+{
+    // The firmware has slots 0 to 15, so 4 Boxes of 4 slots at most
+    CHECK(QidiPrinterAgent::box_count_from_variables({{"box_count", 2}}) == 2);
+    CHECK(QidiPrinterAgent::box_count_from_variables({{"box_count", 1000000000}}) == 4);
+    CHECK(QidiPrinterAgent::box_count_from_variables({{"box_count", -3}}) == 0);
+}
+
+TEST_CASE("A missing Box count means one Box and a malformed one means none", "[QidiPrinterAgent]")
+{
+    CHECK(QidiPrinterAgent::box_count_from_variables(nlohmann::json::object()) == 1);
+    CHECK(QidiPrinterAgent::box_count_from_variables({{"box_count", "two"}}) == 0);
+}
