@@ -3051,7 +3051,10 @@ bool GCodeViewer::select_move_at(const Vec2d& mouse)
 {
     if (!has_data() || m_gcode_result == nullptr || m_gcode_result->moves.empty())
         return false;
-    const libvgcode::Interval& range = m_viewer.get_view_enabled_range();
+    // Only what is drawn: the moves between the slider's thumbs, of roles shown in the legend. And only on the top
+    // shown layer, as the moves of lower layers are mostly hidden beneath it and picking ignores depth.
+    const libvgcode::Interval& range     = m_viewer.get_view_visible_range();
+    const size_t               top_layer = m_viewer.get_layers_view_range()[1];
     if (range[1] <= range[0])
         return false;
 
@@ -3063,7 +3066,7 @@ bool GCodeViewer::select_move_at(const Vec2d& mouse)
     std::optional<size_t>     best;
     for (size_t i = range[0]; i <= range[1]; ++i) {
         const libvgcode::PathVertex& v = m_viewer.get_vertex_at(i);
-        if (!v.is_extrusion())
+        if (!v.is_extrusion() || v.layer_id != top_layer || !m_viewer.is_extrusion_role_visible(v.role))
             continue;
         const Vec4d clip = to_clip * Vec4d(v.position[0], v.position[1], v.position[2], 1.0);
         if (clip.w() <= 0.0)
