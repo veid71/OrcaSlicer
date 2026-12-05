@@ -9122,16 +9122,19 @@ static void log_substitutions(const PresetsConfigSubstitutions& substitutions, c
         log_substitutions(preset.substitutions, source + " (preset " + preset.preset_name + ")");
 }
 
-// After the settings of a project or a G-code were loaded into the presets: size the per-filament project
-// lists to the loaded filament count, and drop state only a connected printer may set.
 // A file's post-processing scripts run on this computer at the next slice or export (for Bambu printers at
 // every slice), so a project, its embedded presets or a G-code file must not bring them in unasked (compare
-// PrusaSlicer CVE-2023-47268). Scripts the selected process preset already has are the user's own and pass.
+// PrusaSlicer CVE-2023-47268). Scripts any of the user's process presets already has are their own and pass.
 // Otherwise the user is asked, and unless they keep them, they are removed from `configs` before loading.
 static void confirm_file_post_process_scripts(wxWindow *parent, const std::string &file, const std::vector<DynamicPrintConfig *> &configs)
 {
-    const std::vector<std::string> own = post_process_scripts(wxGetApp().preset_bundle->prints.get_edited_preset().config);
-    std::vector<std::string>       foreign;
+    // The user's own: the scripts of the edited process and of every process preset they have.
+    std::vector<std::string> own = post_process_scripts(wxGetApp().preset_bundle->prints.get_edited_preset().config);
+    for (const Preset &preset : wxGetApp().preset_bundle->prints)
+        if (!preset.is_project_embedded)
+            for (std::string &script : post_process_scripts(preset.config))
+                own.push_back(std::move(script));
+    std::vector<std::string> foreign;
     for (const DynamicPrintConfig *config : configs)
         for (const std::string &script : post_process_scripts(*config))
             if (std::find(own.begin(), own.end(), script) == own.end() && std::find(foreign.begin(), foreign.end(), script) == foreign.end())
@@ -9157,6 +9160,8 @@ static void confirm_file_post_process_scripts(wxWindow *parent, const std::strin
         remove_post_process_scripts(*config);
 }
 
+// After the settings of a project or a G-code were loaded into the presets: size the per-filament project
+// lists to the loaded filament count, and drop state only a connected printer may set.
 static void sync_loaded_project_filament_config(DynamicConfig& proj_cfg)
 {
     ConfigOptionStrings* filament_color = proj_cfg.opt<ConfigOptionStrings>("filament_colour");

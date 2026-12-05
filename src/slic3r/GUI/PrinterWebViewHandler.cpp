@@ -8,6 +8,7 @@
 #include "slic3r/Utils/PrintHost.hpp"
 #include "libslic3r/Preset.hpp"
 
+#include <algorithm>
 #include <memory>
 #include <cstdint>
 #include <set>
@@ -216,7 +217,7 @@ private:
             return;
         }
         // The page is the printer's, so it may only send a file the user picked in its file dialog
-        if (picked_files.count(file_path) == 0) {
+        if (picked_files.count(normalized_path(file_path)) == 0) {
             upload_in_progress = false;
             send_ipc_message("response", request_id, method, 1, "The file was not picked in the file dialog");
             return;
@@ -301,7 +302,7 @@ private:
         data["files"] = json::array();
         if (open_file_dialog.ShowModal() != wxID_CANCEL) {
             const std::string path = open_file_dialog.GetPath().ToUTF8().data();
-            picked_files.insert(path);
+            picked_files.insert(normalized_path(path));
             data["files"].push_back(path);
         }
 
@@ -323,7 +324,13 @@ private:
     }
 
     // UTF-8 paths the user picked in the file dialog, the only files the page may upload. Used on the UI thread only.
+    // Kept with forward slashes, as the ElegooLink page turns a Windows path's backslashes into forward slashes.
     std::set<std::string> picked_files;
+    static std::string normalized_path(std::string path)
+    {
+        std::replace(path.begin(), path.end(), '\\', '/');
+        return path;
+    }
     std::atomic<bool> upload_in_progress { false };
     std::atomic<bool> stop_upload { false };
     std::thread       upload_thread;
