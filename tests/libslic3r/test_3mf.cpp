@@ -689,6 +689,46 @@ TEST_CASE("A plate's G-code statistics are stored next to its G-code", "[3mf]")
         CHECK(stored == plate.statistics);
 }
 
+TEST_CASE("A plate's files load only from inside the project", "[3mf][Regression]")
+{
+    // The plate's G-code file is read, overwritten and deleted as the plate's own, so a name
+    // leading out of the folder the project is extracted to must not be taken.
+    const std::string outside = GENERATE(std::string("../../outside.gcode"), std::string("Metadata/../../outside.gcode"),
+                                         std::string("/etc/outside.gcode"));
+    INFO("gcode_file " << outside);
+    ScopedTemporaryFile temp(".3mf");
+    store_painted_cube(temp.string());
+    REQUIRE(replace_in_3mf_entry(temp.string(), "model_settings.config", "key=\"plater_id\" value=\"1\"/>",
+                                 "key=\"plater_id\" value=\"1\"/>\n    <metadata key=\"gcode_file\" value=\"" + outside +
+                                     "\"/>\n    <metadata key=\"top_file\" value=\"Metadata/top_1.png\"/>"));
+
+    ScopedTemporaryDir backup_dir("orca_plate_files_dst");
+    Model              model;
+    model.set_backup_path(backup_dir.string());
+    DynamicPrintConfig        config;
+    ConfigSubstitutionContext ctxt{ ForwardCompatibilitySubstitutionRule::Enable };
+    PlateDataPtrs             plates;
+    std::vector<Preset*>      project_presets;
+    bool   is_bbl_3mf = false, is_orca_3mf = false;
+    Semver file_version;
+    const bool loaded = load_bbs_3mf(temp.string().c_str(), &config, &ctxt, &model, &plates, &project_presets, &is_bbl_3mf,
+                                     &is_orca_3mf, &file_version, nullptr, LoadStrategy::LoadModel | LoadStrategy::LoadConfig);
+    std::string gcode_file, top_file;
+    if (!plates.empty()) {
+        gcode_file = plates.front()->gcode_file;
+        top_file   = plates.front()->top_file;
+    }
+    const size_t plate_count = plates.size();
+    release_PlateData_list(plates);
+    for (Preset* preset : project_presets)
+        delete preset;
+    REQUIRE(loaded);
+    REQUIRE(plate_count == 1);
+    CHECK(gcode_file.empty());
+    // A name inside the project still resolves into the folder it is extracted to.
+    CHECK(top_file == backup_dir.string() + "/Metadata/top_1.png");
+}
+
 TEST_CASE("A project with a plate id below 1 fails to load", "[3mf][Regression]")
 {
     const int plate_id = GENERATE(0, -1);
