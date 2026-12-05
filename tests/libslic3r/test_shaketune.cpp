@@ -225,6 +225,8 @@ TEST_CASE("Vibrations recording names give the angle and speed", "[ShakeTune]")
     CHECK_THAT(angle, WithinAbs(70.46, 1e-9));
     CHECK_THAT(speed, WithinAbs(32.89, 1e-9));
     CHECK_FALSE(parse_vibrations_measurement_name("inputshaper_X_20261108", angle, speed));
+    // A speed too large for a double is no speed.
+    CHECK_FALSE(parse_vibrations_measurement_name("vib_an0_00sp" + std::string(400, '9') + "_00", angle, speed));
 }
 
 TEST_CASE("A .stdata file decodes into named recordings", "[ShakeTune]")
@@ -312,6 +314,34 @@ TEST_CASE("Vibrations analysis finds each motor's resonant speeds", "[ShakeTune]
     CHECK(profile->symmetry_pct > 0.);
 }
 
+TEST_CASE("Vibrations analysis fails on a motor recording with an invalid sample", "[ShakeTune]")
+{
+    // One overflowing or NaN sample would make that speed's energy infinite or NaN, which wipes out the
+    // motor's resonances instead of being reported.
+    const double             bad          = GENERATE(1e200, NAN);
+    std::vector<Measurement> measurements = synthetic_vibrations_profile(false);
+    const auto it = std::find_if(measurements.begin(), measurements.end(),
+                                 [](const Measurement &m) { return m.name.rfind("vib_an0_00sp60_00", 0) == 0; });
+    REQUIRE(it != measurements.end());
+    it->samples[10][1] = bad;
+    std::string error;
+    CHECK_FALSE(analyze_vibrations(measurements, DEFAULT_VIBRATIONS_MAX_FREQ, error).has_value());
+    CHECK(error.find("invalid samples") != std::string::npos);
+}
+
+TEST_CASE("Vibrations analysis copes with speeds closer together than a double can step", "[ShakeTune]")
+{
+    VibrationsEnergy energy;
+    for (double angle : { 0., 90. }) {
+        energy[angle][1.]                    = 1.;
+        energy[angle][std::nextafter(1., 2.)] = 2.;
+    }
+    std::string error;
+    const auto  p = analyze_vibrations_energy(energy, error);
+    REQUIRE(p.has_value());
+    CHECK(p->measured_speeds.size() == 2);
+}
+
 TEST_CASE("Kinematics recorded in a vibrations profile tell which directions are the motors'", "[ShakeTune]")
 {
     // Recorded along both pairs of motor directions, with the CoreXY motors' resonances along 45 and 135 degrees.
@@ -373,6 +403,13 @@ TEST_CASE("Moonraker's file list yields Shake&Tune recordings, newest first", "[
     CHECK(recordings[1].kind == "vibrations");
     CHECK(recordings[1].path == "ShakeTune_results/vibrations/vibrationsprofile_20261109_030627.stdata");
     CHECK(recordings[1].size == 14205475u);
+
+    // A size that is negative or past any real file is treated as an unfinished recording.
+    REQUIRE(parse_remote_recordings(R"({"result": [
+        {"path": "ShakeTune_results/vibrations/vibrationsprofile_1.stdata", "modified": 1.0, "size": -5},
+        {"path": "ShakeTune_results/vibrations/vibrationsprofile_2.stdata", "modified": 2.0, "size": 1e300}]})",
+                                    recordings, error));
+    CHECK(recordings.empty());
 }
 
 TEST_CASE("Klipper's saved configuration gives the motion limits and input shapers", "[ShakeTune]")

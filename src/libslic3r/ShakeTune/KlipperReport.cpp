@@ -53,7 +53,8 @@ bool parse_remote_recordings(const std::string &files_list_json, std::vector<Rem
                     r.path     = path;
                     r.kind     = kind;
                     r.modified = number_or(f, "modified", 0.);
-                    r.size     = std::uint64_t(number_or(f, "size", 0.));
+                    const double size = number_or(f, "size", 0.);
+                    r.size     = size >= 1. && size < 1e18 ? std::uint64_t(size) : 0;
                     // Shake&Tune writes to a temporary file and renames it when the recording ends.
                     if (r.size > 0)
                         out.push_back(std::move(r));

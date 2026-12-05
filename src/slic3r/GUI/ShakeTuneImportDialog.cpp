@@ -1054,9 +1054,10 @@ void ShakeTuneImportDialog::show_profile(const ShakeTune::VibrationsProfile &p)
         const std::string next = ShakeTune::format_speed_bands(p.motor_bands[m]);
         DynamicPrintConfig change;
         change.set_key_value(key, new ConfigOptionString(next));
+        // Clearing bands the printer already has is left for the user to choose.
         add_row(format_wxstr(_L("%1% resonant speeds"), motor_name(m, p.kinematics)),
                 arrow(cur.empty() ? none : from_u8(cur), next.empty() ? none : format_wxstr(_L("%1% mm/s"), from_u8(next))),
-                std::move(change), true);
+                std::move(change), !next.empty() || cur.empty());
     }
     // Acceleration limits from the input shapers the printer runs.
     if (m_motion) {

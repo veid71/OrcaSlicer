@@ -21,6 +21,7 @@
 #include <cctype>
 #include <cmath>
 #include <complex>
+#include <cstdio>
 #include <cstdlib>
 #include <iterator>
 #include <map>
@@ -501,6 +502,10 @@ std::optional<FrequencyResponse> frequency_response(const std::vector<std::array
     if (!(T > 0.))
         return std::nullopt;
     const double fs = double(N) / T;
+    // A window as long as the recording or longer leaves nothing to average; checked here so the
+    // cast below cannot overflow.
+    if (!(fs * WINDOW_T_SEC - 1. < double(N)))
+        return std::nullopt;
     // M = 1 << int(fs * WINDOW_T_SEC - 1).bit_length()
     const long long base = (long long) (fs * WINDOW_T_SEC - 1.);
     int             bits = 0;
@@ -543,7 +548,11 @@ bool parse_vibrations_measurement_name(const std::string &name, double &angle, d
             ++pos;
         if (pos == frac_start)
             return false;
-        value = std::stod(name.substr(int_start, frac_start - 1 - int_start) + "." + name.substr(frac_start, pos - frac_start));
+        try {
+            value = std::stod(name.substr(int_start, frac_start - 1 - int_start) + "." + name.substr(frac_start, pos - frac_start));
+        } catch (const std::out_of_range &) {
+            return false;
+        }
         return true;
     };
     for (size_t at = name.find("an"); at != std::string::npos; at = name.find("an", at + 1)) {
@@ -579,6 +588,8 @@ VibrationsEnergy vibrations_energy(const std::vector<Measurement> &measurements,
         size_t n = 0;
         while (n < fr->freqs.size() && fr->freqs[n] <= max_freq)
             ++n;
+        // A non-finite energy (an overflowing or NaN sample) is kept, so analysing the motor it
+        // belongs to fails rather than silently losing its resonances.
         energy[angle][speed] = trapz(fr->psd_sum.data(), fr->freqs.data(), n);
     }
     return energy;
@@ -642,8 +653,16 @@ std::optional<VibrationsProfile> analyze_vibrations_energy(const VibrationsEnerg
     for (size_t m = 0; m < 2; ++m) {
         const std::map<double, double> &by_speed = energy.at(p.motor_angles[m]);
         p.motor_energy[m].resize(n_measured);
-        for (size_t i = 0; i < n_measured; ++i)
+        for (size_t i = 0; i < n_measured; ++i) {
             p.motor_energy[m][i] = by_speed.at(p.measured_speeds[i]);
+            if (!std::isfinite(p.motor_energy[m][i])) {
+                char buf[128];
+                std::snprintf(buf, sizeof(buf), "the recording at %g mm/s along %g degrees holds invalid samples",
+                              p.measured_speeds[i], p.motor_angles[m]);
+                error = buf;
+                return std::nullopt;
+            }
+        }
     }
 
     // _compute_dir_speed_spectrogram(): project both motors' energy onto every direction of travel.
@@ -703,7 +722,8 @@ std::optional<VibrationsProfile> analyze_vibrations_energy(const VibrationsEnerg
     for (size_t i : peaks)
         p.peak_speeds.push_back(p.speeds[i]);
     const std::vector<IndexRange> good = identify_low_energy_zones(p.vibration_metric, SPEEDS_VALLEY_DETECTION_THRESHOLD);
-    const size_t deletion_range = size_t(SPEEDS_AROUND_PEAK_DELETION / (p.speeds[1] - p.speeds[0]));
+    const double speed_step     = p.speeds[1] - p.speeds[0];
+    const size_t deletion_range = speed_step > 0. ? size_t(std::min(SPEEDS_AROUND_PEAK_DELETION / speed_step, double(n_speeds))) : n_speeds;
     for (const IndexRange &r : filter_and_split_ranges(good, std::set<size_t>(peaks.begin(), peaks.end()), deletion_range))
         p.good_speed_ranges.push_back({ p.speeds[r.start], p.speeds[r.end], r.mean_pct });
 
