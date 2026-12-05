@@ -6929,7 +6929,7 @@ void PrintConfigDef::init_fff_params()
                      "Works with the Classic wall generator. Modifiers that also change other wall settings, or set 0 walls, "
                      "keep their own walls.");
     def->mode = comAdvanced;
-    def->set_default_value(new ConfigOptionBool(true));
+    def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("post_process", coStrings);
     def->label = L("Post-processing Scripts");

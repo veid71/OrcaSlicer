@@ -1990,6 +1990,20 @@ TEST_CASE("A wall count modifier keeps the walls continuous across its boundary"
     }
 }
 
+// Continuous walls change the walls of prints with a wall count modifier, so they are asked for, not the default.
+TEST_CASE("A wall count modifier gets walls of its own by default", "[Perimeters]")
+{
+    Print print;
+    Model model;
+    slice_block(print, model, base_config("classic"), 6);
+    const Layer *layer = layer_at(print, 2.6);
+    REQUIRE(layer != nullptr);
+    const BlockWalls walls = block_walls(*layer);
+    REQUIRE(walls.outline_length > 0.);
+    // Each half closes its own outer wall along the boundary.
+    CHECK(walls.outer_wall_length > 1.3 * walls.outline_length);
+}
+
 namespace {
 
 // The flow (mm3 per mm summed over the paths) of each wall loop on the middle layer that `selected` picks, in order.
