@@ -1,10 +1,15 @@
 #pragma once
 
+#include <cstddef>
 #include <string>
 #include <unordered_map>
 #include <wx/string.h>
 
 namespace Slic3r::GUI {
+
+// Where `text` names the setting label `label` as a whole word or phrase, ignoring case, or wxString::npos.
+// Labels of one generic word are never found.
+size_t find_setting_label(const wxString& text, const wxString& label);
 
 // Records only restrictions reported by a Tab's public toggle entry points. Keys are kept verbatim.
 class OptionStateRegistry

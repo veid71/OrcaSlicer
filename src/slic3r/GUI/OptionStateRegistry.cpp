@@ -15,35 +15,62 @@ namespace Slic3r::GUI {
 
 namespace {
 
-bool is_word_char(wxUniChar c) { return c.IsAscii() ? std::isalnum(int(c.GetValue())) != 0 : true; }
+// Chinese, Japanese and Thai are written without spaces between words: there a match may start or end next to
+// any other letter.
+bool is_unspaced_script(wxUniChar c)
+{
+    const auto v = c.GetValue();
+    return (v >= 0x0E00 && v <= 0x0E7F) ||  // Thai
+           (v >= 0x2E80 && v <= 0x9FFF) ||  // CJK radicals and punctuation, kana, CJK ideographs
+           (v >= 0xF900 && v <= 0xFAFF) ||  // CJK compatibility ideographs
+           (v >= 0xFF00 && v <= 0xFFEF);    // full-width forms
+}
+
+bool is_word_char(wxUniChar c)
+{
+    if (c.IsAscii())
+        return std::isalnum(int(c.GetValue())) != 0;
+    return !is_unspaced_script(c);
+}
+
+} // namespace
+
+size_t find_setting_label(const wxString& text, const wxString& label)
+{
+    // Labels of one generic word ("Speed", "Type") would match almost any reason, so a label needs two words or
+    // ten letters, or, in a script without spaces, three letters.
+    const bool unspaced = std::any_of(label.begin(), label.end(), [](wxUniChar c) { return is_unspaced_script(c); });
+    if (unspaced ? label.length() < 3 : label.Find(' ') == wxNOT_FOUND && label.length() < 10)
+        return wxString::npos;
+    const wxString lower  = text.Lower();
+    const wxString needle = label.Lower();
+    for (size_t pos = lower.find(needle); pos != wxString::npos; pos = lower.find(needle, pos + 1)) {
+        const size_t end = pos + needle.length();
+        if ((pos == 0 || !is_word_char(lower[pos - 1])) && (end >= lower.length() || !is_word_char(lower[end])))
+            return pos;
+    }
+    return wxString::npos;
+}
+
+namespace {
 
 // The settings a reason names, found by their labels, longest first and without overlaps, so that
-// "Set wall loops above zero" leads to "Wall loops". Labels of one generic word ("Speed", "Type")
-// would match almost any reason, so a label needs two words or ten letters. Cached per reason text,
-// which also keys the cache by language, as reasons are translated.
+// "Set wall loops above zero" leads to "Wall loops". Cached per reason text, which also keys the cache
+// by language, as reasons are translated.
 wxString controlling_settings(const wxString& reason, const std::string& own_key)
 {
     static std::unordered_map<std::wstring, std::vector<std::pair<std::string, wxString>>> cache;
     const std::wstring cache_key = reason.ToStdWstring();
     auto it = cache.find(cache_key);
     if (it == cache.end()) {
-        const wxString lower = reason.Lower();
         struct Match { size_t pos, len; std::string key; wxString label; };
         std::vector<Match> matches;
         for (const auto& [key, def] : print_config_def.options) {
             if (def.label.empty())
                 continue;
             const wxString label = _L(def.label.c_str());
-            if (label.Find(' ') == wxNOT_FOUND && label.length() < 10)
-                continue;
-            const wxString needle = label.Lower();
-            for (size_t pos = lower.find(needle); pos != wxString::npos; pos = lower.find(needle, pos + 1)) {
-                const size_t end = pos + needle.length();
-                if ((pos == 0 || !is_word_char(lower[pos - 1])) && (end >= lower.length() || !is_word_char(lower[end]))) {
-                    matches.push_back({pos, needle.length(), key, label});
-                    break;
-                }
-            }
+            if (const size_t pos = find_setting_label(reason, label); pos != wxString::npos)
+                matches.push_back({pos, label.length(), key, label});
         }
         std::sort(matches.begin(), matches.end(), [](const Match& a, const Match& b) { return a.len > b.len; });
         std::vector<Match> kept;

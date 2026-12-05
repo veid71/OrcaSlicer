@@ -148,3 +148,25 @@ TEST_CASE("A reason that names another setting lists it as the controlling setti
     registry.set_visible("infill_anchor", false, "Unavailable on this printer.");
     CHECK_FALSE(registry.description("infill_anchor").Contains("Controlled by:"));
 }
+
+TEST_CASE("A setting label is found only as a whole word or phrase", "[OptionStateRegistry]")
+{
+    using Slic3r::GUI::find_setting_label;
+    CHECK(find_setting_label("Set wall loops above zero.", "Wall loops") == 4);
+    CHECK(find_setting_label("Set inner wall loops above zero.", "Wall loops") == 10);
+    CHECK(find_setting_label("Set wall loopsy above zero.", "Wall loops") == wxString::npos);
+    // One generic word would match almost any reason.
+    CHECK(find_setting_label("Set the speed above zero.", "Speed") == wxString::npos);
+}
+
+TEST_CASE("A setting label is found in a language written without spaces", "[OptionStateRegistry]")
+{
+    using Slic3r::GUI::find_setting_label;
+    // "Sparse infill density" inside "Set sparse infill density above zero to use this setting."
+    const wxString reason = wxString::FromUTF8("将稀疏填充密度设为大于零以使用此设置。");
+    CHECK(find_setting_label(reason, wxString::FromUTF8("稀疏填充密度")) == 1);
+    // Two characters are as generic as one English word ("Speed").
+    CHECK(find_setting_label(wxString::FromUTF8("将速度设为大于零。"), wxString::FromUTF8("速度")) == wxString::npos);
+    // In a script with spaces, a letter next to the label still makes it part of a longer word.
+    CHECK(find_setting_label(wxString::FromUTF8("Mindestwandschleifen erhöhen"), wxString::FromUTF8("Wandschleifen")) == wxString::npos);
+}
