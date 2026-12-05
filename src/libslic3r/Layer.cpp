@@ -403,6 +403,11 @@ void Layer::make_perimeters()
 {
     BOOST_LOG_TRIVIAL(trace) << "Generating perimeters for layer " << this->id();
 
+    // Orca: the regions append their wave-overhang footprints below, so drop the ones of a previous run: a rerun of
+    // only the wall step would otherwise keep the old footprints and go on carving fill and support out of them.
+    this->wave_overhang_floor_polygons.clear();
+    this->wave_overhang_covered_polygons.clear();
+
     const auto clear_generated_extrusions = [](LayerRegion *layer_region) {
         layer_region->perimeters.clear();
         layer_region->fills.clear();

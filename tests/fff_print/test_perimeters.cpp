@@ -196,6 +196,57 @@ TEST_CASE("Generating the walls again leaves the no-overlap fill area of a fresh
     CHECK_THAT(no_overlap_fill_area(print), Catch::Matchers::WithinRel(no_overlap_fill_area(fresh), 1e-6));
 }
 
+namespace {
+
+// A 10x10x4 pillar carrying a 30x30x2 slab, which overhangs the pillar by 10mm all around.
+TriangleMesh slab_on_pillar()
+{
+    TriangleMesh pillar = make_cube(10., 10., 4.);
+    TriangleMesh slab   = make_cube(30., 30., 2.);
+    slab.translate(-10.f, -10.f, 4.f);
+    pillar.merge(slab);
+    return pillar;
+}
+
+// The summed area of the wave overhang footprints the layers hand to the fill and the support.
+double wave_overhang_footprint_area(const Print &print)
+{
+    double sum = 0.;
+    for (const Layer *layer : print.objects().front()->layers())
+        sum += area(layer->wave_overhang_floor_polygons) + area(layer->wave_overhang_covered_polygons);
+    return sum;
+}
+
+} // namespace
+
+TEST_CASE("Generating the walls again leaves the wave overhang footprints of a fresh slice", "[Perimeters][Regression]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "wall_loops",                        2 },
+        { "detect_overhang_wall",              1 },
+        { "wave_overhangs",                    1 },
+        // Waves over the whole overhang, whether or not it could be bridged.
+        { "wave_overhangs_instead_of_bridges", 1 },
+    });
+    Print print;
+    Model model;
+    init_print({ slab_on_pillar() }, print, model, config);
+    print.process();
+
+    // Only the walls are generated again.
+    config.set_deserialize_strict({ { "wall_loops", 3 } });
+    print.apply(model, config);
+    print.process();
+
+    Print fresh;
+    Model fresh_model;
+    init_print({ slab_on_pillar() }, fresh, fresh_model, config);
+    fresh.process();
+    REQUIRE(wave_overhang_footprint_area(fresh) > 0.);
+    CHECK_THAT(wave_overhang_footprint_area(print), Catch::Matchers::WithinRel(wave_overhang_footprint_area(fresh), 1e-6));
+}
+
 // The expansion only retypes area as top solid infill, so it can do nothing where there is no top
 // fill to begin with: zero top shell layers retypes the top surfaces as internal, and a top surface
 // density of 0% leaves the top layer with walls only. The last section is the control - the same
