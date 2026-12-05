@@ -18,6 +18,9 @@ bool extract_archive_confined(const std::string &zip_path_utf8, const std::strin
 // opened through an extended-length path so it works past MAX_PATH even with LongPathsEnabled off;
 // a partial file is removed if the write fails. False for a directory/unsupported entry or on error.
 bool extract_zip_entry_to_file(mz_zip_archive *zip, mz_uint file_index, const boost::filesystem::path &dest_path);
+// Whether the uncompressed size an entry claims is safe to allocate before extracting it: at most
+// max_size, and no more than its compressed data can expand to (deflate expands at most 1032:1).
+bool is_zip_entry_size_plausible(const mz_zip_archive_file_stat &stat, mz_uint64 max_size);
 
 class MZ_Archive {
 public:

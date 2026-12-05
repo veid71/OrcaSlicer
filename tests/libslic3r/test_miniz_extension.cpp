@@ -226,6 +226,43 @@ TEST_CASE("A zip archive under a path longer than MAX_PATH can be written and re
     CHECK_FALSE(ec);
 }
 
+TEST_CASE("An entry's claimed size is plausible only within the limit and what its data can expand to", "[MinizExtension]")
+{
+    ScopedTemporaryDir tmp;
+    const fs::path     zip_file = tmp.path() / "sizes.zip";
+    // One MiB of one byte deflates to about a thousandth of its size; the stored copy keeps its size.
+    const std::string  content(size_t(1) << 20, 'a');
+    {
+        mz_zip_archive zip;
+        mz_zip_zero_struct(&zip);
+        REQUIRE(open_zip_writer(&zip, zip_file.string()));
+        REQUIRE(mz_zip_writer_add_mem(&zip, "deflated.txt", content.data(), content.size(), MZ_DEFAULT_COMPRESSION));
+        REQUIRE(mz_zip_writer_add_mem(&zip, "stored.txt", content.data(), content.size(), MZ_NO_COMPRESSION));
+        REQUIRE(mz_zip_writer_finalize_archive(&zip));
+        REQUIRE(close_zip_writer(&zip));
+    }
+    mz_zip_archive zip;
+    mz_zip_zero_struct(&zip);
+    REQUIRE(open_zip_reader(&zip, zip_file.string()));
+    mz_zip_archive_file_stat deflated, stored;
+    const bool read = mz_zip_reader_file_stat(&zip, 0, &deflated) && mz_zip_reader_file_stat(&zip, 1, &stored);
+    close_zip_reader(&zip);
+    REQUIRE(read);
+    REQUIRE(deflated.m_comp_size < content.size() / 100);
+
+    // Real entries pass, unless they exceed the limit.
+    CHECK(is_zip_entry_size_plausible(deflated, content.size()));
+    CHECK(is_zip_entry_size_plausible(stored, content.size()));
+    CHECK_FALSE(is_zip_entry_size_plausible(deflated, content.size() - 1));
+    // A claimed size its data cannot expand to fails whatever the limit.
+    mz_zip_archive_file_stat forged = deflated;
+    forged.m_uncomp_size            = forged.m_comp_size * 100000;
+    CHECK_FALSE(is_zip_entry_size_plausible(forged, mz_uint64(1) << 62));
+    forged               = stored;
+    forged.m_uncomp_size = forged.m_comp_size + 1;
+    CHECK_FALSE(is_zip_entry_size_plausible(forged, mz_uint64(1) << 62));
+}
+
 #ifndef _WIN32
 TEST_CASE("Confined extraction replaces a symlink at the destination instead of writing through it", "[MinizExtension]")
 {

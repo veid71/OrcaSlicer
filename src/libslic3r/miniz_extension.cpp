@@ -159,6 +159,17 @@ bool extract_zip_entry_to_file(mz_zip_archive *zip, mz_uint file_index, const bo
 #endif
 }
 
+bool is_zip_entry_size_plausible(const mz_zip_archive_file_stat &stat, mz_uint64 max_size)
+{
+    if (stat.m_uncomp_size > max_size)
+        return false;
+    // The compressed size is bounded by the archive's size, which miniz checks before extracting.
+    if (stat.m_method == 0)
+        return stat.m_uncomp_size <= stat.m_comp_size;
+    // 1032:1 is deflate's limit for long inputs; the slack covers the block overhead of short ones.
+    return stat.m_uncomp_size <= (stat.m_comp_size + 64) * 1032;
+}
+
 std::string decode_archive_entry_path(mz_zip_archive *zip, const mz_zip_archive_file_stat &stat)
 {
     if (stat.m_is_utf8)

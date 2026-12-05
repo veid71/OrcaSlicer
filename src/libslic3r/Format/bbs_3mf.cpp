@@ -396,6 +396,12 @@ static constexpr const char* FILAMENT_MAP_MODE_ATTR = "filament_map_mode";
 static constexpr const char* FILAMENT_MAP_ATTR = "filament_maps";
 static constexpr const char* FILAMENT_VOL_MAP_ATTR = "filament_volume_maps";
 static constexpr const char* LIMIT_FILAMENT_MAP_ATTR = "limit_filament_maps";
+// The most an archive entry may claim to hold before the importer allocates a buffer for it
+// (see is_zip_entry_size_plausible()).
+static constexpr mz_uint64 MAX_METADATA_ENTRY_SIZE  = mz_uint64(256) << 20;
+static constexpr mz_uint64 MAX_THUMBNAIL_ENTRY_SIZE = mz_uint64(64) << 20;
+static constexpr mz_uint64 MAX_TEXTURE_ENTRY_SIZE   = mz_uint64(1) << 30;
+
 static constexpr const char* GCODE_FILE_ATTR = "gcode_file";
 static constexpr const char* THUMBNAIL_FILE_ATTR = "thumbnail_file";
 static constexpr const char* NO_LIGHT_THUMBNAIL_FILE_ATTR = "thumbnail_no_light_file";
@@ -1606,11 +1612,15 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         if (m_thumbnail_middle.empty()) m_thumbnail_middle = m_thumbnail_path;
         if (!m_thumbnail_middle.empty()) {
             return _extract_from_archive(archive, m_thumbnail_middle, [&data](auto &archive, auto const &stat) -> bool {
+                if (!is_zip_entry_size_plausible(stat, MAX_THUMBNAIL_ENTRY_SIZE))
+                    return false;
                 data.resize(stat.m_uncomp_size);
                 return mz_zip_reader_extract_to_mem(&archive, stat.m_file_index, data.data(), data.size(), 0);
             });
         }
         return _extract_from_archive(archive, THUMBNAIL_FILE, [&data](auto &archive, auto const &stat) -> bool {
+            if (!is_zip_entry_size_plausible(stat, MAX_THUMBNAIL_ENTRY_SIZE))
+                return false;
             data.resize(stat.m_uncomp_size);
             return mz_zip_reader_extract_to_mem(&archive, stat.m_file_index, data.data(), data.size(), 0);
         });
@@ -1778,6 +1788,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
             if (!plate->thumbnail_file.empty())
                 _extract_from_archive(archive, plate->thumbnail_file, [&pixels = plate_data_list[it->first - 1]->plate_thumbnail.pixels](auto &archive, auto const &stat) -> bool {
+                    if (!is_zip_entry_size_plausible(stat, MAX_THUMBNAIL_ENTRY_SIZE))
+                        return false;
                     pixels.resize(stat.m_uncomp_size);
                     return mz_zip_reader_extract_to_mem(&archive, stat.m_file_index, pixels.data(), pixels.size(), 0);
                 });
@@ -2070,7 +2082,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     // first, and the size the archive claims is capped before it is allocated.
                     constexpr mz_uint64 kMaxCadRecipe = mz_uint64(1) << 30;   // 1 GiB
                     const bool legacy = boost::algorithm::iequals(name, LEGACY_CAD_RECIPE_FILE);
-                    if (stat.m_uncomp_size > kMaxCadRecipe) {
+                    if (!is_zip_entry_size_plausible(stat, kMaxCadRecipe)) {
                         BOOST_LOG_TRIVIAL(error) << "3MF: CAD recipe of " << stat.m_uncomp_size
                                                  << " bytes exceeds the limit; not loaded";
                     } else if (stat.m_uncomp_size > 0 && !(legacy && !model.cad_recipe.empty())) {
@@ -2081,7 +2093,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 }
                 else if (boost::algorithm::iequals(name, ORCA_PROJECT_NOTES_FILE)) {
                     constexpr mz_uint64 kMaxProjectNotes = mz_uint64(16) << 20; // 16 MiB
-                    if (stat.m_uncomp_size > kMaxProjectNotes) {
+                    if (!is_zip_entry_size_plausible(stat, kMaxProjectNotes)) {
                         BOOST_LOG_TRIVIAL(error) << "3MF: project notes of " << stat.m_uncomp_size << " bytes exceed the limit; not loaded";
                     } else if (stat.m_uncomp_size > 0) {
                         std::string buf((size_t)stat.m_uncomp_size, '\0');
@@ -2127,11 +2139,15 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     _extract_embossed_svg_shape_file(name, archive, stat);
                 }
                 else if (boost::algorithm::istarts_with(name, TEXTURE_DISPLACEMENT_DIR)) {
-                    std::string contents(stat.m_uncomp_size, '\0');
-                    if (mz_zip_reader_extract_to_mem(&archive, stat.m_file_index, contents.data(), stat.m_uncomp_size, 0))
-                        m_texture_displacement_files.emplace(name, std::move(contents));
-                    else
-                        add_error("Error while reading texture displacement data");
+                    if (!is_zip_entry_size_plausible(stat, MAX_TEXTURE_ENTRY_SIZE)) {
+                        add_error("Texture displacement data is too large: " + name);
+                    } else {
+                        std::string contents(stat.m_uncomp_size, '\0');
+                        if (mz_zip_reader_extract_to_mem(&archive, stat.m_file_index, contents.data(), stat.m_uncomp_size, 0))
+                            m_texture_displacement_files.emplace(name, std::move(contents));
+                        else
+                            add_error("Error while reading texture displacement data");
+                    }
                 }
                 else if (!dont_load_config && boost::algorithm::iequals(name, SLICE_INFO_CONFIG_FILE)) {
                     m_parsing_slice_info = true;
@@ -2668,7 +2684,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         XML_SetExternalEntityRefHandler(m_xml_parser, nullptr);
 
         // expat sizes its buffer with an int, so a larger entry cannot be parsed in one piece.
-        if (stat.m_uncomp_size > static_cast<mz_uint64>(std::numeric_limits<int>::max())) {
+        if (stat.m_uncomp_size > static_cast<mz_uint64>(std::numeric_limits<int>::max()) ||
+            !is_zip_entry_size_plausible(stat, MAX_METADATA_ENTRY_SIZE)) {
             add_error("Found invalid size");
             return false;
         }
@@ -2765,6 +2782,10 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
     void _BBS_3MF_Importer::_extract_cut_information_from_archive(mz_zip_archive &archive, const mz_zip_archive_file_stat &stat, ConfigSubstitutionContext &config_substitutions)
     {
+        if (!is_zip_entry_size_plausible(stat, MAX_METADATA_ENTRY_SIZE)) {
+            add_error(std::string("Entry too large: ") + stat.m_filename);
+            return;
+        }
         if (stat.m_uncomp_size > 0) {
             std::string buffer((size_t)stat.m_uncomp_size, 0);
             mz_bool res = mz_zip_reader_extract_file_to_mem(&archive, stat.m_filename, (void *) buffer.data(), (size_t) stat.m_uncomp_size, 0);
@@ -2824,6 +2845,10 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
     void _BBS_3MF_Importer::_extract_print_config_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat, DynamicPrintConfig& config, ConfigSubstitutionContext& config_substitutions, const std::string& archive_filename)
     {
+        if (!is_zip_entry_size_plausible(stat, MAX_METADATA_ENTRY_SIZE)) {
+            add_error(std::string("Entry too large: ") + stat.m_filename);
+            return;
+        }
         if (stat.m_uncomp_size > 0) {
             std::string buffer((size_t)stat.m_uncomp_size, 0);
             mz_bool res = mz_zip_reader_extract_file_to_mem(&archive, stat.m_filename, (void*)buffer.data(), (size_t)stat.m_uncomp_size, 0);
@@ -3034,6 +3059,10 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
     void _BBS_3MF_Importer::_extract_layer_heights_profile_config_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat)
     {
+        if (!is_zip_entry_size_plausible(stat, MAX_METADATA_ENTRY_SIZE)) {
+            add_error(std::string("Entry too large: ") + stat.m_filename);
+            return;
+        }
         if (stat.m_uncomp_size > 0) {
             std::string buffer((size_t)stat.m_uncomp_size, 0);
             mz_bool res = mz_zip_reader_extract_to_mem(&archive, stat.m_file_index, (void*)buffer.data(), (size_t)stat.m_uncomp_size, 0);
@@ -3096,6 +3125,10 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
     
     void _BBS_3MF_Importer::_extract_layer_config_ranges_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat, ConfigSubstitutionContext& config_substitutions)
     {
+        if (!is_zip_entry_size_plausible(stat, MAX_METADATA_ENTRY_SIZE)) {
+            add_error(std::string("Entry too large: ") + stat.m_filename);
+            return;
+        }
         if (stat.m_uncomp_size > 0) {
             std::string buffer((size_t)stat.m_uncomp_size, 0);
             mz_bool res = mz_zip_reader_extract_file_to_mem(&archive, stat.m_filename, (void*)buffer.data(), (size_t)stat.m_uncomp_size, 0);
@@ -3154,6 +3187,10 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
     void _BBS_3MF_Importer::_extract_brim_ear_points_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat)
     {
+        if (!is_zip_entry_size_plausible(stat, MAX_METADATA_ENTRY_SIZE)) {
+            add_error(std::string("Entry too large: ") + stat.m_filename);
+            return;
+        }
         if (stat.m_uncomp_size > 0) {
             std::string buffer((size_t)stat.m_uncomp_size, 0);
             mz_bool res = mz_zip_reader_extract_to_mem(&archive, stat.m_file_index, (void*)buffer.data(), (size_t)stat.m_uncomp_size, 0);
@@ -3225,6 +3262,10 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
     /*
     void _BBS_3MF_Importer::_extract_sla_support_points_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat)
     {
+        if (!is_zip_entry_size_plausible(stat, MAX_METADATA_ENTRY_SIZE)) {
+            add_error(std::string("Entry too large: ") + stat.m_filename);
+            return;
+        }
         if (stat.m_uncomp_size > 0) {
             std::string buffer((size_t)stat.m_uncomp_size, 0);
             mz_bool res = mz_zip_reader_extract_file_to_mem(&archive, stat.m_filename, (void*)buffer.data(), (size_t)stat.m_uncomp_size, 0);
@@ -3307,6 +3348,10 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
     void _BBS_3MF_Importer::_extract_sla_drain_holes_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat)
     {
+        if (!is_zip_entry_size_plausible(stat, MAX_METADATA_ENTRY_SIZE)) {
+            add_error(std::string("Entry too large: ") + stat.m_filename);
+            return;
+        }
         if (stat.m_uncomp_size > 0) {
             std::string buffer(size_t(stat.m_uncomp_size), 0);
             mz_bool res = mz_zip_reader_extract_file_to_mem(&archive, stat.m_filename, (void*)buffer.data(), (size_t)stat.m_uncomp_size, 0);
@@ -3431,6 +3476,10 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
     void _BBS_3MF_Importer::_extract_embossed_svg_shape_file(const std::string &filename, mz_zip_archive &archive, const mz_zip_archive_file_stat &stat){
         assert(m_path_to_emboss_shape_files.find(filename) == m_path_to_emboss_shape_files.end());
+        if (!is_zip_entry_size_plausible(stat, MAX_METADATA_ENTRY_SIZE)) {
+            add_error("Svg shape for emboss is too large");
+            return;
+        }
         auto file = std::make_unique<std::string>(stat.m_uncomp_size, '\0');
         mz_bool res  = mz_zip_reader_extract_to_mem(&archive, stat.m_file_index, (void *) file->data(), stat.m_uncomp_size, 0);
         if (res == 0) {
@@ -3458,6 +3507,10 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
     void _BBS_3MF_Importer::_extract_custom_gcode_per_print_z_from_archive(::mz_zip_archive &archive, const mz_zip_archive_file_stat &stat)
     {
         //BBS: add plate tree related logic
+        if (!is_zip_entry_size_plausible(stat, MAX_METADATA_ENTRY_SIZE)) {
+            add_error(std::string("Entry too large: ") + stat.m_filename);
+            return;
+        }
         if (stat.m_uncomp_size > 0) {
             std::string buffer((size_t)stat.m_uncomp_size, 0);
             mz_bool res = mz_zip_reader_extract_file_to_mem(&archive, stat.m_filename, (void*)buffer.data(), (size_t)stat.m_uncomp_size, 0);
@@ -3548,6 +3601,10 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             return;
         }
 
+        if (!is_zip_entry_size_plausible(stat, MAX_METADATA_ENTRY_SIZE)) {
+            add_error("Filament sequence data is too large");
+            return;
+        }
         std::string buffer((size_t) stat.m_uncomp_size, 0);
         mz_bool res = mz_zip_reader_extract_file_to_mem(&archive, stat.m_filename, (void*) buffer.data(), (size_t) stat.m_uncomp_size, 0);
         if (res == 0) {
@@ -9822,7 +9879,7 @@ bool bbs_3mf_is_published(const std::string &path)
     if (index < 0)
         return false;
     mz_zip_archive_file_stat stat;
-    if (!mz_zip_reader_file_stat(&archive, index, &stat))
+    if (!mz_zip_reader_file_stat(&archive, index, &stat) || !is_zip_entry_size_plausible(stat, MAX_METADATA_ENTRY_SIZE))
         return false;
     std::string xml(stat.m_uncomp_size, '\0');
     if (!mz_zip_reader_extract_to_mem(&archive, index, xml.data(), xml.size(), 0))

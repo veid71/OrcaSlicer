@@ -93,6 +93,10 @@ const std::string SLIC3RPE_FDM_SUPPORTS_PAINTING_VERSION = "slic3rpe:FdmSupports
 const std::string SLIC3RPE_SEAM_PAINTING_VERSION         = "slic3rpe:SeamPaintingVersion";
 const std::string SLIC3RPE_MM_PAINTING_VERSION           = "slic3rpe:MmPaintingVersion";
 
+// The most a metadata entry may claim to hold before the importer allocates a buffer for it
+// (see is_zip_entry_size_plausible()).
+static constexpr mz_uint64 MAX_METADATA_ENTRY_SIZE = mz_uint64(256) << 20;
+
 const std::string MODEL_FOLDER = "3D/";
 const std::string MODEL_EXTENSION = ".model";
 const std::string MODEL_FILE = "3D/3dmodel.model"; // << this is the only format of the string which works with CURA
@@ -343,7 +347,7 @@ bool PrusaFileParser::check_3mf_from_prusa(const std::string filename)
             mz_zip_archive_file_stat stat;
             if (!mz_zip_reader_file_stat(&archive, model_file_index, &stat)) goto EXIT;
             // expat sizes its buffer with an int, so a larger entry cannot be parsed in one piece.
-            if (stat.m_uncomp_size > static_cast<mz_uint64>(std::numeric_limits<int>::max())) goto EXIT;
+            if (!is_zip_entry_size_plausible(stat, static_cast<mz_uint64>(std::numeric_limits<int>::max()))) goto EXIT;
 
             const int xml_size = static_cast<int>(stat.m_uncomp_size);
             void *parser_buffer = XML_GetBuffer(m_parser, xml_size);
@@ -1069,6 +1073,10 @@ ModelVolumeType type_from_string(const std::string &s)
         DynamicPrintConfig& config, ConfigSubstitutionContext& config_substitutions,
         const std::string& archive_filename)
     {
+        if (!is_zip_entry_size_plausible(stat, MAX_METADATA_ENTRY_SIZE)) {
+            add_error(std::string("Entry too large: ") + stat.m_filename);
+            return;
+        }
         if (stat.m_uncomp_size > 0) {
             std::string buffer((size_t)stat.m_uncomp_size, 0);
             mz_bool res = mz_zip_reader_extract_file_to_mem(&archive, stat.m_filename, (void*)buffer.data(), (size_t)stat.m_uncomp_size, 0);
@@ -1089,6 +1097,10 @@ ModelVolumeType type_from_string(const std::string &s)
 
     void _3MF_Importer::_extract_layer_heights_profile_config_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat)
     {
+        if (!is_zip_entry_size_plausible(stat, MAX_METADATA_ENTRY_SIZE)) {
+            add_error(std::string("Entry too large: ") + stat.m_filename);
+            return;
+        }
         if (stat.m_uncomp_size > 0) {
             std::string buffer((size_t)stat.m_uncomp_size, 0);
             mz_bool res = mz_zip_reader_extract_file_to_mem(&archive, stat.m_filename, (void*)buffer.data(), (size_t)stat.m_uncomp_size, 0);
@@ -1151,6 +1163,10 @@ ModelVolumeType type_from_string(const std::string &s)
 
     void _3MF_Importer::_extract_layer_config_ranges_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat, ConfigSubstitutionContext& config_substitutions)
     {
+        if (!is_zip_entry_size_plausible(stat, MAX_METADATA_ENTRY_SIZE)) {
+            add_error(std::string("Entry too large: ") + stat.m_filename);
+            return;
+        }
         if (stat.m_uncomp_size > 0) {
             std::string buffer((size_t)stat.m_uncomp_size, 0);
             mz_bool res = mz_zip_reader_extract_file_to_mem(&archive, stat.m_filename, (void*)buffer.data(), (size_t)stat.m_uncomp_size, 0);
@@ -1208,6 +1224,10 @@ ModelVolumeType type_from_string(const std::string &s)
 
     void _3MF_Importer::_extract_sla_support_points_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat)
     {
+        if (!is_zip_entry_size_plausible(stat, MAX_METADATA_ENTRY_SIZE)) {
+            add_error(std::string("Entry too large: ") + stat.m_filename);
+            return;
+        }
         if (stat.m_uncomp_size > 0) {
             std::string buffer((size_t)stat.m_uncomp_size, 0);
             mz_bool res = mz_zip_reader_extract_file_to_mem(&archive, stat.m_filename, (void*)buffer.data(), (size_t)stat.m_uncomp_size, 0);
@@ -1290,6 +1310,10 @@ ModelVolumeType type_from_string(const std::string &s)
 
     void _3MF_Importer::_extract_sla_drain_holes_from_archive(mz_zip_archive& archive, const mz_zip_archive_file_stat& stat)
     {
+        if (!is_zip_entry_size_plausible(stat, MAX_METADATA_ENTRY_SIZE)) {
+            add_error(std::string("Entry too large: ") + stat.m_filename);
+            return;
+        }
         if (stat.m_uncomp_size > 0) {
             std::string buffer(size_t(stat.m_uncomp_size), 0);
             mz_bool res = mz_zip_reader_extract_file_to_mem(&archive, stat.m_filename, (void*)buffer.data(), (size_t)stat.m_uncomp_size, 0);
@@ -1392,7 +1416,7 @@ ModelVolumeType type_from_string(const std::string &s)
         XML_SetElementHandler(m_xml_parser, _3MF_Importer::_handle_start_config_xml_element, _3MF_Importer::_handle_end_config_xml_element);
 
         // expat sizes its buffer with an int, so a larger entry cannot be parsed in one piece.
-        if (stat.m_uncomp_size > static_cast<mz_uint64>(std::numeric_limits<int>::max())) {
+        if (!is_zip_entry_size_plausible(stat, std::min(MAX_METADATA_ENTRY_SIZE, static_cast<mz_uint64>(std::numeric_limits<int>::max())))) {
             add_error("Found invalid size");
             return false;
         }
