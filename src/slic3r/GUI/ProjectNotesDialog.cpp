@@ -4,6 +4,8 @@
 #include <wx/stattext.h>
 #include <wx/textctrl.h>
 
+#include <boost/locale/encoding_utf.hpp>
+
 #include "libslic3r/Model.hpp"
 
 #include "GUI.hpp"
@@ -18,6 +20,13 @@
 
 namespace Slic3r { namespace GUI {
 
+namespace {
+
+// The notes come from the project file; wx shows text that is not valid UTF-8 as nothing at all.
+std::string valid_utf8(const std::string &text) { return boost::locale::conv::utf_to_utf<char>(text, boost::locale::conv::skip); }
+
+} // namespace
+
 ProjectNotesDialog::ProjectNotesDialog(wxWindow *parent)
     : DPIDialog(parent ? parent : static_cast<wxWindow *>(wxGetApp().mainframe), wxID_ANY, _L("Project Notes"), wxDefaultPosition, wxDefaultSize,
                 wxCAPTION | wxCLOSE_BOX | wxRESIZE_BORDER)
@@ -31,8 +40,9 @@ ProjectNotesDialog::ProjectNotesDialog(wxWindow *parent)
     hint->Wrap(FromDIP(460));
     sizer->Add(hint, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(10));
 
-    m_text = new wxTextCtrl(this, wxID_ANY, from_u8(wxGetApp().plater()->model().project_notes), wxDefaultPosition, wxSize(FromDIP(460), FromDIP(260)),
-                            wxTE_MULTILINE | wxTE_RICH2);
+    m_text = new wxTextCtrl(this, wxID_ANY, from_u8(valid_utf8(wxGetApp().plater()->model().project_notes)), wxDefaultPosition,
+                            wxSize(FromDIP(460), FromDIP(260)), wxTE_MULTILINE | wxTE_RICH2);
+    m_initial = notes();
     sizer->Add(m_text, 1, wxEXPAND | wxALL, FromDIP(10));
 
     auto *btns = new DialogButtons(this, {"OK", "Cancel"});
@@ -64,10 +74,9 @@ void edit_project_notes()
     ProjectNotesDialog dlg;
     if (dlg.ShowModal() != wxID_OK)
         return;
-    std::string notes = dlg.notes();
-    if (notes == plater->model().project_notes)
+    if (!dlg.changed())
         return;
-    plater->model().project_notes = std::move(notes);
+    plater->model().project_notes = dlg.notes();
     plater->set_plater_dirty(true);
 }
 
@@ -76,8 +85,9 @@ void show_project_notes_notification(const std::string &notes)
     Plater *plater = wxGetApp().plater();
     if (plater == nullptr)
         return;
-    constexpr size_t kPreview = 120;
-    std::string      preview  = notes.substr(0, notes.find_first_of("\r\n"));
+    constexpr size_t  kPreview = 120;
+    const std::string text     = valid_utf8(notes);
+    std::string       preview  = text.substr(0, text.find_first_of("\r\n"));
     if (preview.size() > kPreview) {
         // Back to the start of a UTF-8 character, so the cut does not split one.
         size_t cut = kPreview;
