@@ -114,8 +114,7 @@ bool save_log(const json &log)
 json changed_settings(const PresetBundle &bundle, const DynamicPrintConfig &sliced)
 {
     json out = json::object();
-    auto add = [&out, &sliced](const PresetCollection &presets) {
-        const Preset *parent = presets.get_selected_preset_parent();
+    auto add = [&out, &sliced](const Preset *parent) {
         if (parent == nullptr)
             return;
         for (const std::string &key : parent->config.keys()) {
@@ -125,9 +124,31 @@ json changed_settings(const PresetBundle &bundle, const DynamicPrintConfig &slic
                 out[key] = now->serialize();
         }
     };
-    add(bundle.printers);
-    add(bundle.prints);
-    add(bundle.filaments);
+    add(bundle.printers.get_selected_preset_parent());
+    add(bundle.prints.get_selected_preset_parent());
+    // The sliced config holds one value per filament, each filament preset one: compare each filament's value
+    // with its own preset's parent.
+    for (size_t idx = 0; idx < bundle.filament_presets.size(); ++idx) {
+        const Preset *preset = bundle.filaments.find_preset(bundle.filament_presets[idx], false);
+        const Preset *parent = preset == nullptr || preset->is_system ? preset : bundle.filaments.get_preset_parent(*preset);
+        if (parent == nullptr)
+            continue;
+        for (const std::string &key : parent->config.keys()) {
+            const ConfigOption *was = parent->config.option(key);
+            const ConfigOption *now = sliced.option(key);
+            if (was == nullptr || now == nullptr || out.contains(key))
+                continue;
+            bool changed;
+            if (was->is_vector() && now->is_vector()) {
+                const std::vector<std::string> was_values = static_cast<const ConfigOptionVectorBase *>(was)->vserialize();
+                const std::vector<std::string> now_values = static_cast<const ConfigOptionVectorBase *>(now)->vserialize();
+                changed = !was_values.empty() && idx < now_values.size() && now_values[idx] != was_values.front();
+            } else
+                changed = !(*was == *now);
+            if (changed)
+                out[key] = now->serialize();
+        }
+    }
     return out;
 }
 
