@@ -662,6 +662,12 @@ Http& Http::ca_file(const std::string &name)
 {
 	if (p && priv::ca_file_supported(p->curl)) {
 		::curl_easy_setopt(p->curl, CURLOPT_CAINFO, name.c_str());
+		// Orca: requests skip verification by default, which would make the CA file the user
+		// configured for this host meaningless; verify the host against it.
+		if (!name.empty()) {
+			::curl_easy_setopt(p->curl, CURLOPT_SSL_VERIFYPEER, 1L);
+			::curl_easy_setopt(p->curl, CURLOPT_SSL_VERIFYHOST, 2L);
+		}
 	}
 
 	return *this;
