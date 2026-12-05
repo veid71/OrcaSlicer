@@ -10,6 +10,7 @@
 
 #include <memory>
 #include <cstdint>
+#include <set>
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include <nlohmann/json.hpp>
@@ -132,8 +133,13 @@ public:
 
         if (method == "open" || method == "common_openurl") {
             const std::string url = json_string(params, "url").empty() ? json_string(root, "url") : json_string(params, "url");
-            if (!url.empty())
-                wxLaunchDefaultBrowser(url);
+            // The page is the printer's, so it must not open files or other URL handlers on this computer
+            if (!PrinterWebView::is_web_url(wxString::FromUTF8(url))) {
+                if (!request_id.empty())
+                    send_ipc_message("response", request_id, method, 1, "Only http and https URLs can be opened");
+                return;
+            }
+            wxLaunchDefaultBrowser(wxString::FromUTF8(url));
             if (!request_id.empty())
                 send_ipc_message("response", request_id, method, 0, "success");
             return;
@@ -207,6 +213,12 @@ private:
         if (file_path.empty()) {
             upload_in_progress = false;
             send_ipc_message("response", request_id, method, 1, "Missing filePath");
+            return;
+        }
+        // The page is the printer's, so it may only send a file the user picked in its file dialog
+        if (picked_files.count(file_path) == 0) {
+            upload_in_progress = false;
+            send_ipc_message("response", request_id, method, 1, "The file was not picked in the file dialog");
             return;
         }
 
@@ -287,8 +299,11 @@ private:
 
         json data = json::object();
         data["files"] = json::array();
-        if (open_file_dialog.ShowModal() != wxID_CANCEL)
-            data["files"].push_back(open_file_dialog.GetPath().ToUTF8().data());
+        if (open_file_dialog.ShowModal() != wxID_CANCEL) {
+            const std::string path = open_file_dialog.GetPath().ToUTF8().data();
+            picked_files.insert(path);
+            data["files"].push_back(path);
+        }
 
         send_ipc_message("response", request_id, method, 0, "success", dump_json(data));
     }
@@ -307,6 +322,8 @@ private:
         send_ipc_message("response", request_id, method, 0, "success", dump_json(data));
     }
 
+    // UTF-8 paths the user picked in the file dialog, the only files the page may upload. Used on the UI thread only.
+    std::set<std::string> picked_files;
     std::atomic<bool> upload_in_progress { false };
     std::atomic<bool> stop_upload { false };
     std::thread       upload_thread;
