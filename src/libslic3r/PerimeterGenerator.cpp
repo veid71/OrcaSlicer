@@ -1799,7 +1799,9 @@ static ExtrusionEntityCollection clip_inner_perimeters_in_zone(const ExtrusionEn
     return out;
 }
 
-void PerimeterGenerator::apply_extra_perimeters(ExPolygons &infill_area, const ExPolygon &island_region)
+// island_loops_begin: the size of this->loops before the island's walls were appended to it. An island without walls
+// of its own gets a collection of its own for the extra perimeters, rather than the previous island's walls.
+void PerimeterGenerator::apply_extra_perimeters(ExPolygons &infill_area, const ExPolygon &island_region, size_t island_loops_begin)
 {
     const bool use_wave_overhangs = this->config->wave_overhangs;
     const bool gate_extra_perims  = this->config->extra_perimeters_on_overhangs || use_wave_overhangs;
@@ -1871,6 +1873,18 @@ void PerimeterGenerator::apply_extra_perimeters(ExPolygons &infill_area, const E
                         path.mm3_per_mm = flow_mm3_per_mm;
         }
         if (!extra_perimeters.empty()) {
+            // The geometric overhang zone (island - RAW lower_slices) of the overhangs the waves were generated for.
+            // WaveOverhangs::generate() skips the bridgeable ones and those without an anchor to seed from, and those
+            // must keep their inner walls, fill and support, so only the overhang parts its filled area reaches count.
+            Polygons waved_overhang;
+            if (use_wave_overhangs && !filled_area.empty()) {
+                const Polygons reached = expand(filled_area, float(this->overhang_flow.scaled_width()));
+                for (const ExPolygon &overhang : diff_ex(ExPolygons{island_region}, to_polygons(*this->lower_slices)))
+                    if (!intersection(to_polygons(overhang), reached).empty())
+                        append(waved_overhang, to_polygons(overhang));
+            }
+            if (this->loops->entities.size() == island_loops_begin)
+                this->loops->append(ExtrusionEntityCollection());
             ExtrusionEntityCollection *this_islands_perimeters = static_cast<ExtrusionEntityCollection *>(this->loops->entities.back());
             ExtrusionEntityCollection  new_perimeters{};
             new_perimeters.no_sort = this_islands_perimeters->no_sort;
@@ -1889,23 +1903,19 @@ void PerimeterGenerator::apply_extra_perimeters(ExPolygons &infill_area, const E
                 //
                 // Slight outward dilation of the overhang zone catches the anchor band
                 // where the wave extrudes into the supported material for stability.
-                // Bridgeable overhangs the wave chose to skip stay untouched because the
-                // `!filled_area.empty()` gate bails out when no wave paths were produced.
+                // Overhangs the wave chose to skip stay untouched: they are not in waved_overhang.
                 // Use RAW lower_slices here (not `this->lower_slices_polygons()` = grown by
                 // nozzle/2). The grown version narrows overhang_zone on the supported side,
                 // leaving a ~nozzle/2 band where walls escape the clip but the wave anchors
                 // into - producing visible fragments at the transition. The raw overhang
                 // plus a perimeter-spacing anchor margin catches the full band.
-                const Polygons island_polys = to_polygons(ExPolygons{island_region});
-                const Polygons lower_raw    = to_polygons(*this->lower_slices);
-                const Polygons overhang_zone = diff(island_polys, lower_raw);
                 // 1.5 spacings: tight enough that inset walls in the supported
                 // region reach close to the wave boundary, wide enough that
                 // walls actually crossing into the overhang still get clipped.
                 // Previous 3-spacing margin clipped inner walls too aggressively,
                 // leaving them visibly short of the wave on the wave layer (#47).
                 const coord_t anchor_margin = coord_t(this->perimeter_flow.scaled_spacing() * 1.5);
-                const Polygons clip_region = expand(overhang_zone, anchor_margin, jtRound, 0.);
+                const Polygons clip_region = expand(waved_overhang, anchor_margin, jtRound, 0.);
                 ExtrusionEntityCollection clipped =
                     clip_inner_perimeters_in_zone(*this_islands_perimeters, clip_region, wave_outer);
                 new_perimeters.append(std::move(clipped.entities));
@@ -1936,11 +1946,8 @@ void PerimeterGenerator::apply_extra_perimeters(ExPolygons &infill_area, const E
             // band overlap with regular fill there by ~one line-width, but
             // that's preferable to either failure mode above.
             Polygons fill_carve = filled_area;
-            if (use_wave_overhangs && this->lower_slices != nullptr) {
-                const Polygons island_polys = to_polygons(ExPolygons{island_region});
-                const Polygons lower_raw    = to_polygons(*this->lower_slices);
-                Polygons raw_overhang       = diff(island_polys, lower_raw);
-                if (! raw_overhang.empty()) {
+            {
+                if (! waved_overhang.empty()) {
                     // Compensate for the fill generator's overshoot past the
                     // fill_surface boundary. Two effects stack: the rectilinear
                     // top fill extends end-of-line past the fill_surface edge
@@ -1953,7 +1960,7 @@ void PerimeterGenerator::apply_extra_perimeters(ExPolygons &infill_area, const E
                     // both effects so top-fill's line edge stops just shy of
                     // the wave's outermost ring with a small visual clearance.
                     const coord_t fill_overshoot_compensation = coord_t(this->overhang_flow.scaled_width() * 1.25);
-                    fill_carve = expand(raw_overhang, fill_overshoot_compensation, jtRound, 0.);
+                    fill_carve = expand(waved_overhang, fill_overshoot_compensation, jtRound, 0.);
                 }
             }
 
@@ -2182,6 +2189,8 @@ void PerimeterGenerator::process_classic()
     const std::vector<WallCountZone> wall_count_zones = collect_wall_count_zones(this->compatible_regions);
     for (size_t order_idx = 0; order_idx < surface_order.size(); order_idx++) {
         const Surface &surface = all_surfaces[surface_order[order_idx]];
+        // The walls of this island, if any, are appended after these, see apply_extra_perimeters().
+        const size_t loops_before_island = this->loops->entities.size();
         // detect how many perimeters must be generated for this island
         int sparse_infill_density = this->config->sparse_infill_density.value;
         auto loop_number_for = [&](int wall_loops) {
@@ -2862,7 +2871,7 @@ void PerimeterGenerator::process_classic()
             infill_exp = union_ex(infill_exp, one_wall_top_reclaimed);
         this->fill_surfaces->append(infill_exp, stInternal);
 
-        apply_extra_perimeters(infill_exp, surface.expolygon);
+        apply_extra_perimeters(infill_exp, surface.expolygon, loops_before_island);
 
         // BBS: get the no-overlap infill expolygons
         {
@@ -3972,11 +3981,12 @@ void PerimeterGenerator::process_arachne()
       }
     });
     for (ArachneSurfaceResult &result : results) {
+        const size_t loops_before_island = this->loops->entities.size();
         if (result.has_loops)
             // Moved, not copied: append(const ExtrusionEntity &) clones the whole wall tree of the island.
             this->loops->append(std::move(result.loops));
         this->fill_surfaces->append(result.infill, stInternal);
-        apply_extra_perimeters(result.infill, result.island);
+        apply_extra_perimeters(result.infill, result.island, loops_before_island);
         append(*this->fill_no_overlap, std::move(result.no_overlap));
     }
 }
