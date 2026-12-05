@@ -105,6 +105,7 @@
 #include "GUI_App.hpp"
 #include "Shortcuts.hpp"
 #include "GUI_ObjectList.hpp"
+#include "GUI_Factories.hpp"
 #include "GUI_Colors.hpp"
 #include "Mouse3DController.hpp"
 #include "I18N.hpp"
@@ -1409,6 +1410,44 @@ const Point GLCanvas3D::Mouse::Drag::Invalid_2D_Point(INT_MAX, INT_MAX);
 const Vec3d GLCanvas3D::Mouse::Drag::Invalid_3D_Point(DBL_MAX, DBL_MAX, DBL_MAX);
 const int GLCanvas3D::Mouse::Drag::MoveThresholdPx = 5;
 
+// The settings an object carries that its Objects list shows under it, grouped by where they are set. Like the
+// list, this leaves out what every object holds without the user overriding anything, such as its filament
+// ("extruder") and a layer range's own layer height when it matches the object's.
+namespace {
+struct OverrideGroup
+{
+    std::string              prefix;
+    const ModelConfig*       config;
+    std::vector<std::string> keys;
+};
+} // namespace
+static std::vector<OverrideGroup> shown_overrides(const ModelObject& object)
+{
+    std::vector<OverrideGroup> groups;
+    auto add = [&groups](std::string prefix, const ModelConfig& config, bool is_object, bool is_layer, double object_layer_height) {
+        if (config.empty())
+            return;
+        std::vector<std::string> keys;
+        for (const auto& category : SettingsFactory::get_bundle(&config.get(), is_object, is_layer))
+            for (const std::string& key : category.second)
+                if (!(is_layer && key == "layer_height" && config.opt_float(key) == object_layer_height))
+                    keys.push_back(key);
+        if (!keys.empty())
+            groups.push_back({std::move(prefix), &config, std::move(keys)});
+    };
+    add("", object.config, true, false, 0.);
+    for (const ModelVolume* v : object.volumes)
+        add(v->name + ": ", v->config, false, false, 0.);
+    if (!object.layer_config_ranges.empty()) {
+        const double layer_height = object.config.has("layer_height") ?
+                                        object.config.opt_float("layer_height") :
+                                        wxGetApp().preset_bundle->prints.get_edited_preset().config.opt_float("layer_height");
+        for (const auto& range : object.layer_config_ranges)
+            add(format(_u8L("Layers %1%-%2% mm"), range.first.first, range.first.second) + ": ", range.second, true, true, layer_height);
+    }
+    return groups;
+}
+
 void GLCanvas3D::_render_override_badges()
 {
     if (m_model == nullptr || this != wxGetApp().plater()->get_view3D_canvas3D() || m_gizmos.is_running() ||
@@ -1421,9 +1460,10 @@ void GLCanvas3D::_render_override_badges()
     // Per instance: the top of its box, where the badge sits clear of the centred name label.
     struct Badge
     {
-        int           obj_idx;
-        int           inst_idx;
-        BoundingBoxf3 box;
+        int                        obj_idx;
+        int                        inst_idx;
+        BoundingBoxf3              box;
+        std::vector<OverrideGroup> overrides;
     };
     std::vector<Badge> badges;
     for (const GLVolume* volume : m_volumes.volumes) {
@@ -1434,15 +1474,16 @@ void GLCanvas3D::_render_override_badges()
         const ModelObject* object   = m_model->objects[obj_idx];
         if (!cur_plate->contain_instance(obj_idx, inst_idx))
             continue;
-        const bool has_overrides = !object->config.empty() || !object->layer_config_ranges.empty() ||
-                                   std::any_of(object->volumes.begin(), object->volumes.end(), [](const ModelVolume* v) { return !v->config.empty(); });
-        if (!has_overrides)
-            continue;
         auto it = std::find_if(badges.begin(), badges.end(), [obj_idx, inst_idx](const Badge& b) { return b.obj_idx == obj_idx && b.inst_idx == inst_idx; });
-        if (it == badges.end())
-            badges.push_back({obj_idx, inst_idx, volume->transformed_bounding_box()});
-        else
+        if (it != badges.end()) {
             it->box.merge(volume->transformed_bounding_box());
+            continue;
+        }
+        // Instances of one object share its overrides.
+        auto same = std::find_if(badges.begin(), badges.end(), [obj_idx](const Badge& b) { return b.obj_idx == obj_idx; });
+        std::vector<OverrideGroup> overrides = same != badges.end() ? same->overrides : shown_overrides(*object);
+        if (!overrides.empty())
+            badges.push_back({obj_idx, inst_idx, volume->transformed_bounding_box(), std::move(overrides)});
     }
     if (badges.empty())
         return;
@@ -1452,7 +1493,6 @@ void GLCanvas3D::_render_override_badges()
     const std::array<int, 4>& viewport        = camera.get_viewport();
     ImGuiWrapper&             imgui           = *wxGetApp().imgui();
     for (const Badge& badge : badges) {
-        const ModelObject* object = m_model->objects[badge.obj_idx];
         const Vec3d        top(badge.box.center().x(), badge.box.center().y(), badge.box.max.z());
         const Vec3d        ndc = world_to_screen * top;
         const float        scale = camera.get_type() == Camera::EType::Perspective ? 0.001f : 1.f;
@@ -1461,11 +1501,9 @@ void GLCanvas3D::_render_override_badges()
         if (x < 0.f || viewport[2] < x || y < 0.f || viewport[3] < y)
             continue;
 
-        size_t count = object->config.keys().size();
-        for (const ModelVolume* v : object->volumes)
-            count += v->config.keys().size();
-        for (const auto& range : object->layer_config_ranges)
-            count += range.second.keys().size();
+        size_t count = 0;
+        for (const OverrideGroup& group : badge.overrides)
+            count += group.keys.size();
 
         ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 4.0f);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
@@ -1480,17 +1518,12 @@ void GLCanvas3D::_render_override_badges()
                                    into_u8(format_wxstr(_L_PLURAL("%1% custom setting", "%1% custom settings", count), count)));
         if (ImGui::IsWindowHovered()) {
             std::string list;
-            auto add_keys = [&list](const ModelConfig& config, const std::string& prefix) {
-                for (const std::string& key : config.keys()) {
+            for (const OverrideGroup& group : badge.overrides)
+                for (const std::string& key : group.keys) {
                     const ConfigOptionDef* def = print_config_def.get(key);
-                    list += prefix + (def != nullptr && !def->label.empty() ? _u8L(def->label.c_str()) : key) + ": " + config.opt_serialize(key) + "\n";
+                    list += group.prefix + (def != nullptr && !def->label.empty() ? _u8L(def->label.c_str()) : key) + ": " +
+                            group.config->opt_serialize(key) + "\n";
                 }
-            };
-            add_keys(object->config, "");
-            for (const ModelVolume* v : object->volumes)
-                add_keys(v->config, v->name + ": ");
-            for (const auto& range : object->layer_config_ranges)
-                add_keys(range.second, format(_u8L("Layers %1%-%2% mm"), range.first.first, range.first.second) + ": ");
             list += "\n" + _u8L("Select the object to see or reset these in its settings.");
             imgui.tooltip(list, ImGui::GetFontSize() * 30.f);
         }
