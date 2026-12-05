@@ -399,7 +399,7 @@ SpeedBand band_around_peak(const std::vector<double> &speeds, const std::vector<
 
 } // namespace
 
-bool parse_stdata(const std::string &compressed, std::vector<Measurement> &out, std::string &error)
+bool parse_stdata(const std::string &compressed, std::vector<Measurement> &out, std::string &error, size_t max_text_size)
 {
     out.clear();
     std::string   text;
@@ -420,9 +420,17 @@ bool parse_stdata(const std::string &compressed, std::vector<Measurement> &out, 
             ZSTD_freeDStream(ds);
             return false;
         }
+        if (o.pos > max_text_size - text.size()) {
+            error = "the Shake&Tune data file is too large (over " + std::to_string(max_text_size >> 20) + " MiB uncompressed)";
+            ZSTD_freeDStream(ds);
+            return false;
+        }
         text.append(buffer.data(), o.pos);
-        // Done once all input is consumed and the decoder had no more output to give.
-        if (in.pos == in.size && o.pos < o.size)
+        // Done once all input is consumed and the decoder had no more output to give: either the
+        // frame is complete (ret == 0) or the output buffer was not filled. Calling once more after
+        // a complete frame that exactly filled the buffer would start a new frame and report it
+        // as truncated.
+        if (in.pos == in.size && (ret == 0 || o.pos < o.size))
             break;
     }
     ZSTD_freeDStream(ds);

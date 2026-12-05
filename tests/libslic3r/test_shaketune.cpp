@@ -77,6 +77,25 @@ std::vector<Measurement> synthetic_vibrations_profile(bool corexy)
     return out;
 }
 
+// A zstd frame built by hand from uncompressed blocks, so the tests need no zstd encoder. Each part is
+// one block: raw bytes, or `rle_size` copies of a single byte. Blocks are at most 128 KiB.
+struct ZstdBlock { std::string raw; size_t rle_size = 0; };
+std::string zstd_frame(const std::vector<ZstdBlock> &blocks)
+{
+    // Magic number, a frame header without content size or checksum, and a 128 KiB window.
+    std::string out("\x28\xB5\x2F\xFD\x00\x38", 6);
+    for (size_t i = 0; i < blocks.size(); ++i) {
+        const bool     rle    = blocks[i].raw.empty();
+        const uint32_t size   = uint32_t(rle ? blocks[i].rle_size : blocks[i].raw.size());
+        const uint32_t header = (size << 3) | (rle ? 2u : 0u) | (i + 1 == blocks.size() ? 1u : 0u);
+        out += char(header & 0xFF);
+        out += char((header >> 8) & 0xFF);
+        out += char((header >> 16) & 0xFF);
+        out += rle ? std::string(1, '\n') : blocks[i].raw;
+    }
+    return out;
+}
+
 } // namespace
 
 TEST_CASE("Input shaper smoothing and max accel match Klipper's published calibration figures", "[ShakeTune]")
@@ -225,6 +244,35 @@ TEST_CASE("A .stdata file decodes into named recordings", "[ShakeTune]")
 
     CHECK_FALSE(parse_stdata("not zstd at all", m, error));
     CHECK_FALSE(error.empty());
+}
+
+TEST_CASE("A .stdata file whose text exactly fills the decoder's buffer decodes", "[ShakeTune]")
+{
+    // 131072 bytes is zstd's largest block and the decoder's output buffer size.
+    const size_t      total  = 131072;
+    const std::string record = R"({"name":"vib_an0_00sp20_00","samples":[[0,1,2,3]]})";
+    std::string       text   = record + std::string(total - record.size() - 1, ' ') + "\n";
+    REQUIRE(text.size() == total);
+    std::vector<Measurement> m;
+    std::string              error;
+    REQUIRE(parse_stdata(zstd_frame({ { text } }), m, error));
+    CHECK(error.empty());
+    REQUIRE(m.size() == 1);
+    CHECK(m[0].name == "vib_an0_00sp20_00");
+}
+
+TEST_CASE("A .stdata file that decompresses past the size limit is rejected", "[ShakeTune]")
+{
+    // 16 blocks of 128 KiB newlines: 2 MiB of text from under 100 bytes of file.
+    const std::string bomb = zstd_frame(std::vector<ZstdBlock>(16, ZstdBlock{ {}, 131072 }));
+    std::vector<Measurement> m;
+    std::string              error;
+    CHECK_FALSE(parse_stdata(bomb, m, error, size_t(1) << 20));
+    CHECK(error.find("too large") != std::string::npos);
+    // Under a limit it fits, it decodes, and fails only for holding no recordings.
+    error.clear();
+    CHECK_FALSE(parse_stdata(bomb, m, error, size_t(4) << 20));
+    CHECK(error.find("no measurements") != std::string::npos);
 }
 
 TEST_CASE("Frequency response peaks at the frequency of a pure tone", "[ShakeTune]")

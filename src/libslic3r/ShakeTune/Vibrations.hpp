@@ -28,8 +28,11 @@ struct Measurement
 
 // A .stdata file is a zstd stream of JSON lines, one {"name": ..., "samples": [[t, x, y, z], ...]}
 // object per recording, among other keys; lines without "samples" are skipped. Shake&Tune keeps these
-// next to its graphs only with keep_raw_data: True.
-bool parse_stdata(const std::string &compressed, std::vector<Measurement> &out, std::string &error);
+// next to its graphs only with keep_raw_data: True. Parsing fails if the decompressed text would
+// exceed max_text_size bytes, so a small crafted file cannot exhaust memory.
+constexpr size_t STDATA_MAX_TEXT_SIZE = size_t(1) << 30;
+bool parse_stdata(const std::string &compressed, std::vector<Measurement> &out, std::string &error,
+                  size_t max_text_size = STDATA_MAX_TEXT_SIZE);
 bool load_stdata(const std::string &path, std::vector<Measurement> &out, std::string &error);
 
 // Power spectral density of one recording, summed over the three accelerometer axes.
