@@ -2147,3 +2147,87 @@ TEST_CASE("Odd-even wall order keeps the thin walls of the classic generator", "
     REQUIRE(inner_outer > 0);
     CHECK(middle_layer_thin_walls("odd-even wall") == inner_outer);
 }
+
+namespace {
+
+// What brick layers did to the walls of one object layer.
+struct StaggeredLayer {
+    bool                 raised = false; // a wall path lifted by z_offset
+    std::vector<float>   multipliers;    // the extrusion multipliers of the wall paths other than 1
+};
+
+// The staggered walls of every object layer of a 20x20x4 cube, 20 layers of 0.2mm, on a raft of `raft_layers`.
+std::vector<StaggeredLayer> staggered_layers(int raft_layers)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        // Only the Arachne generator staggers perimeters.
+        { "wall_generator",             "arachne" },
+        { "layer_height",               0.2 },
+        { "initial_layer_print_height", 0.2 },
+        { "wall_loops",                 4 },
+        { "staggered_perimeters",       true },
+        { "raft_layers",                raft_layers },
+        // The first and the last layer keep all their walls.
+        { "only_one_wall_top",          false },
+        { "only_one_wall_first_layer",  false },
+    });
+    Print print;
+    init_and_process_print({ make_cube(20., 20., 4.) }, print, config);
+    std::vector<StaggeredLayer> out;
+    for (const Layer *layer : print.objects().front()->layers()) {
+        StaggeredLayer &staggered = out.emplace_back();
+        const auto add_paths = [&staggered](const ExtrusionPaths &paths) {
+            for (const ExtrusionPath &path : paths) {
+                if (path.z_offset != 0.f)
+                    staggered.raised = true;
+                if (path.extrusion_multiplier != 1.f)
+                    staggered.multipliers.push_back(path.extrusion_multiplier);
+            }
+        };
+        for (const LayerRegion *region : layer->regions())
+            for (const ExtrusionEntity *entity : region->perimeters.flatten().entities) {
+                if (const auto *loop = dynamic_cast<const ExtrusionLoop*>(entity))
+                    add_paths(loop->paths);
+                else if (const auto *multi = dynamic_cast<const ExtrusionMultiPath*>(entity))
+                    add_paths(multi->paths);
+                else if (const auto *path = dynamic_cast<const ExtrusionPath*>(entity))
+                    add_paths({ *path });
+            }
+    }
+    return out;
+}
+
+} // namespace
+
+// Brick layers raise the odd walls half a layer, so the walls of the first and the last layer stay flat on the bed and
+// level with the top: the second layer's raised walls fill one and a half layers, the second last layer's walls, not
+// raised, half a layer. The raft does not count as a layer of the object.
+TEST_CASE("Brick layers keep the first and the last layer of the object flat", "[Perimeters]")
+{
+    const int raft_layers = GENERATE(0, 2);
+    CAPTURE(raft_layers);
+    const std::vector<StaggeredLayer> layers = staggered_layers(raft_layers);
+    // About 4mm at 0.2mm, enough for a raised middle between the first two and the last two layers.
+    REQUIRE(layers.size() >= 8);
+    const size_t last = layers.size() - 1;
+
+    CHECK_FALSE(layers[0].raised);
+    CHECK(layers[0].multipliers.empty());
+
+    CHECK(layers[1].raised);
+    REQUIRE_FALSE(layers[1].multipliers.empty());
+    for (float multiplier : layers[1].multipliers)
+        CHECK_THAT(multiplier, Catch::Matchers::WithinAbs(1.5, 1e-6));
+
+    CHECK(layers[last / 2].raised);
+    CHECK(layers[last / 2].multipliers.empty());
+
+    CHECK_FALSE(layers[last - 1].raised);
+    REQUIRE_FALSE(layers[last - 1].multipliers.empty());
+    for (float multiplier : layers[last - 1].multipliers)
+        CHECK_THAT(multiplier, Catch::Matchers::WithinAbs(0.5, 1e-6));
+
+    CHECK_FALSE(layers[last].raised);
+    CHECK(layers[last].multipliers.empty());
+}

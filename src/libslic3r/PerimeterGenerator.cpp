@@ -639,6 +639,23 @@ static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& p
     bool overhangs_reverse = perimeter_generator.config->overhang_reverse &&
                              perimeter_generator.layer_id % 2 == 1;  // Only calculate overhang degree on even (from GUI POV) layers
 
+    // Orca: brick layers (staggered perimeters) raise the odd walls by half a layer from the object's second layer up to
+    // its third last one. The first and the last layer print flat: the raised walls of the second layer fill the one
+    // and a half layers down to the first layer's walls, and the walls of the second last layer, not raised, the half
+    // layer up to the raised walls below them. Counted in object layers, without the raft.
+    const int object_layer_id = perimeter_generator.layer_id - perimeter_generator.object_config->raft_layers.value;
+    const int object_layers   = int(perimeter_generator.number_of_layers);
+    const auto stagger_path = [object_layer_id, object_layers](ExtrusionPath &path) {
+        if (object_layers < 4)
+            return;
+        if (object_layer_id == 1)
+            path.extrusion_multiplier = 1.5;
+        else if (object_layer_id == object_layers - 2)
+            path.extrusion_multiplier = 0.5;
+        if (object_layer_id >= 1 && object_layer_id <= object_layers - 3)
+            path.z_offset = 0.5;
+    };
+
     ExtrusionEntityCollection extrusion_coll;
     for (PerimeterGeneratorArachneExtrusion& pg_extrusion : pg_extrusions) {
         Arachne::ExtrusionLine* extrusion = pg_extrusion.extrusion;
@@ -806,29 +823,6 @@ static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& p
             extrusion_paths_append(paths, *extrusion, role, is_external ? perimeter_generator.ext_perimeter_flow : perimeter_generator.perimeter_flow);
         }
 
-        auto check_and_stagger_path = [perimeter_generator](ExtrusionPath& cur_path) {
-            bool was_staggered = false;
-            if (perimeter_generator.layer_id == 1 && perimeter_generator.number_of_layers >= 4) // i.e. layer after the first one
-            {
-                cur_path.extrusion_multiplier = 1.5;
-                was_staggered                 = true;
-            } else if (perimeter_generator.layer_id == perimeter_generator.number_of_layers - 2 &&
-                       perimeter_generator.number_of_layers >= 4) // i.e. last layer before the last one
-            {
-                cur_path.extrusion_multiplier = 0.5;
-                was_staggered                 = true;
-            }
-
-			if (perimeter_generator.layer_id != perimeter_generator.number_of_layers - 2 &&
-			perimeter_generator.number_of_layers >= 4) // i.e. last layer
-            {
-                cur_path.z_offset = 0.5;
-                was_staggered     = true;
-            }
-
-			return was_staggered;
-		};
-
         // Append paths to collection.
         if (!paths.empty()) {
 
@@ -837,6 +831,8 @@ static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& p
                 path.is_even = _is_even;
                 path.width *= _flow_ratio;
                 path.mm3_per_mm *= _flow_ratio;
+                if (raised_by_brick_layers)
+                    stagger_path(path);
             }
 
             if (extrusion->is_closed) {
@@ -862,14 +858,6 @@ static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& p
                 }
                 assert(extrusion_loop.paths.front().first_point() == extrusion_loop.paths.back().last_point());
 
-				//This is for staggered layers.
-				//All odd perimeters are staggerd up by half the layer height
-                if (extrusion->inset_idx % 2 == 1 && perimeter_generator.config->staggered_perimeters) {
-                    for (size_t path_idx = 0; path_idx < extrusion_loop.paths.size(); path_idx++) {
-                        ExtrusionPath& cur_path = extrusion_loop.paths[path_idx];
-                        check_and_stagger_path(cur_path);
-                    }
-                }
                 extrusion_coll.append(std::move(extrusion_loop));
                 // Orca: Reverse the order of paths for thin wall holes. We define thin wall hole as a hole with only one perimeter.
                 const bool thin_wall_hole = !pg_extrusion.is_contour && pg_extrusions.size() == 2;
@@ -896,15 +884,6 @@ static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& p
                         multi_path.paths.clear();
                     }
                     multi_path.paths.emplace_back(std::move(*it_path));
-                }
-
-				//This is for staggered layers.
-				//All odd perimeters are staggerd up by half the layer height
-                if (extrusion->inset_idx % 2 == 1 && perimeter_generator.config->staggered_perimeters) {
-                    for (size_t path_idx = 0; path_idx < multi_path.paths.size(); path_idx++) {
-                        ExtrusionPath& cur_path = multi_path.paths[path_idx];
-                        check_and_stagger_path(cur_path);
-                    }
                 }
 
                 extrusion_coll.append(ExtrusionMultiPath(std::move(multi_path)));
