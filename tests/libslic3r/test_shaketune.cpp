@@ -118,6 +118,29 @@ TEST_CASE("Unknown input shapers have no limits", "[ShakeTune]")
     CHECK_FALSE(make_input_shaper("mzv", 0., 0.1).has_value());
 }
 
+TEST_CASE("Input shapers above the frequency limit are rejected", "[ShakeTune]")
+{
+    CHECK(make_input_shaper("zv", MAX_SHAPER_FREQ, 0.1).has_value());
+    CHECK_FALSE(make_input_shaper("zv", 4500., 0.1).has_value());
+    CHECK_FALSE(make_input_shaper("zv", INFINITY, 0.1).has_value());
+    CHECK_FALSE(make_input_shaper("zv", NAN, 0.1).has_value());
+}
+
+TEST_CASE("Input shaper max accel terminates for shapers that allow huge accelerations", "[ShakeTune]")
+{
+    // Impulses this close together allow ~1e18 mm/s², far past where an absolute bisection tolerance
+    // can be met; impulses at one instant never smooth, so no finite limit exists.
+    const InputShaper close{ { 1., 1. }, { 0., 1e-9 } };
+    const double      accel = input_shaper_max_accel(close, 5.);
+    CHECK(std::isfinite(accel));
+    CHECK(accel > 1e8);
+    CHECK_THAT(input_shaper_smoothing(close, accel, 5.), WithinAbs(0.12, 1e-6));
+    const InputShaper instant{ { 1., 1. }, { 0., 0. } };
+    CHECK(input_shaper_max_accel(instant, 0.) == 0.);
+    CHECK(round_max_accel(INFINITY) == 0.);
+    CHECK_THAT(round_max_accel(1e30), WithinAbs(1e30, 1e16));
+}
+
 TEST_CASE("Speed bands parse in any order, merge overlaps and print back", "[ShakeTune]")
 {
     SpeedBands  bands;

@@ -1068,6 +1068,8 @@ void ShakeTuneImportDialog::show_profile(const ShakeTune::VibrationsProfile &p)
             if (!shaper)
                 continue;
             const double accel = ShakeTune::round_max_accel(ShakeTune::input_shaper_max_accel(*shaper, m_motion->square_corner_velocity));
+            if (!std::isfinite(accel) || accel <= 0.)
+                continue;
             const std::string key = axis == 0 ? "machine_max_acceleration_x" : "machine_max_acceleration_y";
             const auto *cur = m_printer_config.option<ConfigOptionFloats>(key);
             if (cur == nullptr || cur->values.empty())

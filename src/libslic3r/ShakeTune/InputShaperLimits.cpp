@@ -116,7 +116,9 @@ InputShaper hump3_ei(double freq, double dr)
 
 std::optional<InputShaper> make_input_shaper(const std::string &name, double freq, double damping_ratio)
 {
-    if (!(freq > 0.) || !(damping_ratio >= 0.) || damping_ratio >= 1.)
+    // Real printers resonate well below 200 Hz; a frequency past MAX_SHAPER_FREQ is a typo, and the
+    // near-zero impulse spacing it gives makes the max accel figure meaningless.
+    if (!(freq > 0.) || !(freq <= MAX_SHAPER_FREQ) || !(damping_ratio >= 0.) || damping_ratio >= 1.)
         return std::nullopt;
     if (name == "zv")       return zv(freq, damping_ratio);
     if (name == "mzv")      return mzv(freq, damping_ratio);
@@ -162,16 +164,21 @@ double input_shaper_max_accel(const InputShaper &shaper, double scv)
         left *= .5;
     }
     if (right == left)
-        while (ok(right))
+        while (ok(right)) {
             right *= 2.;
-    while (right - left > 1e-8) {
+            if (!std::isfinite(right))
+                return 0.;
+        }
+    // Klipper bisects to an absolute 1e-8, which a double cannot resolve past ~6.7e7, so the
+    // tolerance is relative here and the iterations are capped.
+    for (int i = 0; i < 200 && right - left > 1e-8 * std::max(1., left); ++i) {
         const double middle = (left + right) * .5;
         if (ok(middle))
             left = middle;
         else
             right = middle;
     }
-    return left;
+    return std::isfinite(left) ? left : 0.;
 }
 
 } // namespace Slic3r::ShakeTune
