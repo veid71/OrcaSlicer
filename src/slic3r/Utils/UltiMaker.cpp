@@ -119,7 +119,7 @@ wxString UltiMaker::get_test_failed_msg (wxString &msg) const
 // Modified from PrusaLink::set_auth in OctoPrint.cpp
 void UltiMaker::set_auth(Http& http) const
 {
-    BOOST_LOG_TRIVIAL(debug) << boost::format("UltiMaker: set_auth, m_api_username of %1% and m_api_password of %2%") % get_api_username() % get_api_password();
+    BOOST_LOG_TRIVIAL(debug) << boost::format("UltiMaker: set_auth, m_api_username of %1%") % get_api_username();
     http.auth_digest(m_api_username, m_api_password);
 }
 
