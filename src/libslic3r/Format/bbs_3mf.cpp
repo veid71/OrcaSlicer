@@ -2684,8 +2684,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         XML_SetExternalEntityRefHandler(m_xml_parser, nullptr);
 
         // expat sizes its buffer with an int, so a larger entry cannot be parsed in one piece.
+        // The model and object files hold whole meshes, so they get expat's limit rather than the metadata one.
         if (stat.m_uncomp_size > static_cast<mz_uint64>(std::numeric_limits<int>::max()) ||
-            !is_zip_entry_size_plausible(stat, MAX_METADATA_ENTRY_SIZE)) {
+            !is_zip_entry_size_plausible(stat, static_cast<mz_uint64>(std::numeric_limits<int>::max()))) {
             add_error("Found invalid size");
             return false;
         }
@@ -9879,7 +9880,9 @@ bool bbs_3mf_is_published(const std::string &path)
     if (index < 0)
         return false;
     mz_zip_archive_file_stat stat;
-    if (!mz_zip_reader_file_stat(&archive, index, &stat) || !is_zip_entry_size_plausible(stat, MAX_METADATA_ENTRY_SIZE))
+    // The model file holds whole meshes, so it gets expat's limit rather than the metadata one.
+    if (!mz_zip_reader_file_stat(&archive, index, &stat) ||
+        !is_zip_entry_size_plausible(stat, static_cast<mz_uint64>(std::numeric_limits<int>::max())))
         return false;
     std::string xml(stat.m_uncomp_size, '\0');
     if (!mz_zip_reader_extract_to_mem(&archive, index, xml.data(), xml.size(), 0))
