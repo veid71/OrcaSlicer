@@ -1291,6 +1291,33 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     // Orca (Kurisu): wall count zones are implemented in the classic generator only.
     toggle_field("continuous_modifier_walls", !have_arachne, -1, _L("Continuous walls across modifiers work with the Classic wall generator only."));
 
+    const bool have_odd_even = config->opt_enum<WallSequence>("wall_sequence") == WallSequence::OddEven;
+    for (auto el : {"loop_sequence", "even_loops_flow_ratio", "even_loops_speed", "outermost_wall_control"})
+        toggle_line(el, have_odd_even, -1, _L("Set the wall order to Odd-Even to use this setting."));
+    toggle_line("staggered_perimeter_flow_ratio", config->opt_bool("staggered_perimeters"), -1, _L("Enable staggered perimeters to use this setting."));
+
+    // Orca: the wave overhang sub-options, each group behind its master toggle.
+    const bool have_wave_overhangs = config->opt_bool("wave_overhangs");
+    for (auto el : {"wave_overhangs_instead_of_bridges", "support_remaining_areas_after_wave_overhangs", "wave_overhang_min_angle",
+                    "wave_overhang_min_length", "wave_overhang_max_iterations", "wave_overhang_pattern", "wave_overhang_seam_mode",
+                    "wave_overhang_outer_perimeters", "wave_overhang_line_spacing", "wave_overhang_spacing_mode",
+                    "wave_overhang_perimeter_overlap", "wave_overhang_minimum_width", "wave_overhang_min_new_area",
+                    "wave_overhang_flow_mm3_per_mm", "wave_overhang_corner_taper_enable", "wave_overhang_print_speed",
+                    "wave_overhang_perimeter_speed", "wave_overhang_travel_speed", "wave_overhang_end_retract_length",
+                    "wave_overhang_fan_speed", "wave_overhang_aux_fan_speed", "wave_overhang_nozzle_temp", "wave_overhang_min_wave_time",
+                    "wave_overhang_min_layer_time", "wave_overhang_floor_layers", "wave_overhang_debug_gcode"})
+        toggle_line(el, have_wave_overhangs, -1, _L("Enable wave overhangs to use this setting."));
+    const bool have_corner_taper = have_wave_overhangs && config->opt_bool("wave_overhang_corner_taper_enable");
+    for (auto el : {"wave_overhang_line_spacing_corner", "wave_overhang_corner_taper_distance", "wave_overhang_corner_angle_threshold"})
+        toggle_line(el, have_corner_taper, -1, _L("Enable wave overhangs and corner-aware spacing taper to use this setting."));
+    const bool have_wave_floor = have_wave_overhangs && config->opt_int("wave_overhang_floor_layers") > 0;
+    for (auto el : {"wave_overhang_floor_use_hilbert", "wave_overhang_floor_print_speed", "wave_overhang_floor_perimeter_speed",
+                    "wave_overhang_floor_speed_ramp", "wave_overhang_floor_fan_speed", "wave_overhang_floor_aux_fan_speed"})
+        toggle_line(el, have_wave_floor, -1, _L("Enable wave overhangs and set floor layers above zero to use this setting."));
+    const bool have_hilbert_floor = have_wave_floor && config->opt_bool("wave_overhang_floor_use_hilbert");
+    for (auto el : {"wave_overhang_floor_hilbert_layers", "wave_overhang_floor_hilbert_density"})
+        toggle_line(el, have_hilbert_floor, -1, _L("Enable wave overhangs with floor layers and a Hilbert curve floor to use this setting."));
+
     // Orca
     auto is_role_based_wipe_speed = config->opt_bool("role_based_wipe_speed");
     toggle_field("wipe_speed",!is_role_based_wipe_speed, -1, _L("Disable role-based wipe speed to edit wipe speed manually."));
@@ -1485,22 +1512,6 @@ int ConfigManipulation::show_spiral_mode_settings_dialog(bool is_object_config)
     is_msg_dlg_already_exist = false;
     if (is_object_config)
         answer = wxID_YES;
-    return answer;
-}
-
-int ConfigManipulation::show_staggered_perimeter_settings_dialog()
-{
-    wxString msg_text = _(L("Staggered perimeters is an experimental feature and only works when the First layer height is the same as Layer height, Top surface line width is the same as Outer wall line width and only for Arachne"));
-    msg_text += "\n\n" + _(L("Change these settings automatically? \n"
-        "Yes - Change these settings and enable staggered perimeters\n"
-        "No  - Give up using staggered perimeters this time"));
-
-    MessageDialog dialog(m_msg_dlg_parent, msg_text, "",
-        wxICON_WARNING | wxYES | wxNO);
-
-    is_msg_dlg_already_exist = true;
-    auto answer = dialog.ShowModal();
-    is_msg_dlg_already_exist = false;
     return answer;
 }
 
