@@ -1976,6 +1976,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     // single-nozzle printers; new slicing paths gate on extruder_max_nozzle_count > 1.
     ((ConfigOptionFloat,               machine_hotend_change_time))
     ((ConfigOptionFloat,               machine_prepare_compensation_time))
+    ((ConfigOptionFloat,               machine_start_extra_time))
     ((ConfigOptionBool,                enable_pre_heating))
     ((ConfigOptionFloatsNullable,      hotend_cooling_rate))
     ((ConfigOptionFloatsNullable,      hotend_heating_rate))

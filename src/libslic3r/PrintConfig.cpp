@@ -4849,6 +4849,16 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionInt(0));
 
 
+    def = this->add("machine_start_extra_time", coFloat);
+    def->label = L("Extra start time");
+    def->tooltip = L("Time the printer spends before printing that the estimate cannot see, such as heating the bed, nozzle and chamber, "
+                     "homing and probing the bed mesh in the start G-code. It is added to the estimated print time shown in the preview; "
+                     "the G-code itself is not changed.");
+    def->sidetext = L("s");
+    def->min     = 0;
+    def->mode    = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0));
+
     def = this->add("time_cost", coFloat);
     def->label = L("Time cost");
     def->tooltip = L("The printer cost per hour.");

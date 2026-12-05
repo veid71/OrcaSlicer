@@ -1410,6 +1410,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         bool m_g29_time_added {false};
         bool m_single_extruder_multi_material;
         float m_preheat_time;
+        // Printer start-up time the moves do not show (heating, probing), added to the reported estimate only.
+        float m_extra_start_time{ 0.f };
         int m_preheat_steps;
         bool m_disable_m73;
         std::string m_printer_model;

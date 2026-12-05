@@ -3155,6 +3155,7 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
 
     m_flavor = config.gcode_flavor;
     m_printer_model = config.printer_model.value;
+    m_extra_start_time = std::max(0.f, float(config.machine_start_extra_time.value));
 
     m_single_extruder_multi_material = config.single_extruder_multi_material;
 
@@ -3320,6 +3321,9 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
 void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
 {
     m_parser.apply_config(config);
+
+    const ConfigOptionFloat* extra_start_time = config.option<ConfigOptionFloat>("machine_start_extra_time");
+    m_extra_start_time = extra_start_time != nullptr ? std::max(0.f, float(extra_start_time->value)) : 0.f;
 
     // Belt printer: remember the file's belt keys for export_config_for_render(). The
     // config block lists belt_printer for every printer, so a non-belt file loaded while
@@ -8371,8 +8375,10 @@ void GCodeProcessor::update_estimated_times_stats()
 {
     auto update_mode = [this](PrintEstimatedStatistics::ETimeMode mode) {
         PrintEstimatedStatistics::Mode& data = m_result.print_statistics.modes[static_cast<size_t>(mode)];
-        data.time = get_time(mode);
-        data.prepare_time = get_prepare_time(mode);
+        // The extra start time goes into the reported estimate only: the G-code's own progress (M73) and
+        // time comments follow the moves, which the printer reports from once it starts moving.
+        data.time = get_time(mode) + m_extra_start_time;
+        data.prepare_time = get_prepare_time(mode) + m_extra_start_time;
         data.custom_gcode_times = get_custom_gcode_times(mode, true);
     };
 

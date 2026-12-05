@@ -282,6 +282,8 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "belt_printer_infinite_y",
         //BBS
         "additional_cooling_fan_speed",
+        // Orca: only changes the reported time estimate.
+        "machine_start_extra_time",
         "reduce_crossing_wall",
         "max_travel_detour_distance",
         "printable_area",
