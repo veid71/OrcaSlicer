@@ -55,6 +55,11 @@ public:
 
     bool Show(bool show = true) override;
 
+    // True for an http or https URL, the only kind a printer page may open in the system browser
+    static bool is_web_url(const wxString& url);
+    // The user script that sends the API key with the page's fetch requests to the printer at printer_url, and to no other host
+    static wxString api_key_script(const wxString& printer_url, const wxString& apikey);
+
 private:
     friend class PrinterWebViewHandler;
 

@@ -294,18 +294,7 @@ void PrinterWebView::SendAPIKey()
     if (m_apikey_sent || m_apikey.IsEmpty())
         return;
     m_apikey_sent   = true;
-    wxString script = wxString::Format(R"(
-    // Check if window.fetch exists before overriding
-    if (window.fetch) {
-        const originalFetch = window.fetch;
-        window.fetch = function(input, init = {}) {
-            init.headers = init.headers || {};
-            init.headers['X-API-Key'] = '%s';
-            return originalFetch(input, init);
-        };
-    }
-)",
-                                       m_apikey);
+    const wxString script = api_key_script(m_url, m_apikey);
     m_browser->RemoveAllUserScripts();
     
     // RemoveAllUserScripts causes WebView to forget about our script message handler, 
@@ -377,9 +366,47 @@ void PrinterWebView::OnLoaded(wxWebViewEvent& evt)
 void PrinterWebView::OnNewWindow(wxWebViewEvent& evt)
 {
   const wxString url = evt.GetURL();
-  if (!url.empty())
+  // The page is the printer's, so it must not open files or other URL handlers on this computer
+  if (is_web_url(url))
     wxLaunchDefaultBrowser(url);
+  else if (!url.empty())
+    BOOST_LOG_TRIVIAL(warning) << "PrinterWebView: not opening a new window for " << url.ToUTF8().data();
   evt.Veto();
+}
+
+bool PrinterWebView::is_web_url(const wxString& url)
+{
+  const wxString lower = url.Lower();
+  return lower.StartsWith("http://") || lower.StartsWith("https://");
+}
+
+wxString PrinterWebView::api_key_script(const wxString& printer_url, const wxString& apikey)
+{
+    // JSON string literals are valid JavaScript ones, so the key and URL cannot break out of the script
+    const auto js_string = [](const wxString& text) {
+        return nlohmann::json(std::string(text.ToUTF8().data())).dump(-1, ' ', true, nlohmann::json::error_handler_t::replace);
+    };
+    return wxString::FromUTF8(R"(
+    // Check if window.fetch exists before overriding
+    if (window.fetch) {
+        const apiKey = )" + js_string(apikey) + R"(;
+        let printerHost = '';
+        try { printerHost = new URL()" + js_string(printer_url) + R"().hostname; } catch (e) {}
+        if (!printerHost)
+            printerHost = window.location.hostname;
+        const originalFetch = window.fetch;
+        window.fetch = function(input, init = {}) {
+            // Only requests to the printer get the key; Moonraker may listen on another port of the same host
+            let host = '';
+            try { host = new URL(input instanceof Request ? input.url : String(input), window.location.href).hostname; } catch (e) {}
+            if (host === printerHost) {
+                init.headers = init.headers || {};
+                init.headers['X-API-Key'] = apiKey;
+            }
+            return originalFetch(input, init);
+        };
+    }
+)");
 }
 
 void PrinterWebView::OnScriptMessage(wxWebViewEvent& evt)
