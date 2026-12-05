@@ -6,6 +6,7 @@
 #include <deque>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "libslic3r/PrintConfig.hpp"
@@ -95,10 +96,21 @@ public:
     static std::vector<SettingChange> changed_settings(const SliceRecord &from, const SliceRecord &to);
     static bool                       same_settings(const SliceRecord &a, const SliceRecord &b);
 
+    // same_settings() and changed_settings() of two recorded slices, worked out once per pair, as the
+    // preview legend shows them every frame. Records do not change once recorded.
+    struct Comparison
+    {
+        bool                       same{false};
+        std::vector<SettingChange> changes;
+    };
+    const Comparison &compare(const SliceRecord &from, const SliceRecord &to) const;
+
 private:
     void trim();
 
     std::deque<SliceRecord> m_records;
+    // By the slices' seq; cleared with the records they were worked out from.
+    mutable std::map<std::pair<uint64_t, uint64_t>, Comparison> m_comparisons;
     std::map<size_t, uint64_t> m_originals;
     uint64_t                m_next_seq{1};
 };

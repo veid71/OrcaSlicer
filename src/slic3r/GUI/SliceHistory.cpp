@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 #include <set>
 
 #include <imgui/imgui.h>
@@ -164,7 +165,10 @@ void SliceHistory::trim()
         });
         if (it == m_records.end())
             break;
+        const uint64_t seq = it->seq;
         m_records.erase(it);
+        for (auto c = m_comparisons.begin(); c != m_comparisons.end();)
+            c = c->first.first == seq || c->first.second == seq ? m_comparisons.erase(c) : std::next(c);
     }
 }
 
@@ -172,6 +176,17 @@ void SliceHistory::clear()
 {
     m_records.clear();
     m_originals.clear();
+    m_comparisons.clear();
+}
+
+const SliceHistory::Comparison &SliceHistory::compare(const SliceRecord &from, const SliceRecord &to) const
+{
+    auto [it, inserted] = m_comparisons.try_emplace({from.seq, to.seq});
+    if (inserted) {
+        it->second.same    = same_settings(from, to);
+        it->second.changes = changed_settings(from, to);
+    }
+    return it->second;
 }
 
 const SliceRecord *SliceHistory::find(uint64_t seq) const
@@ -426,7 +441,8 @@ void render_slice_history_legend(ImGuiWrapper &imgui, float window_padding)
         ImGui::SameLine();
         imgui.text(_u8L("This slice is the original. Later slices of this plate are compared with it."));
     } else {
-        const bool same = SliceHistory::same_settings(*orig, *cur);
+        const SliceHistory::Comparison &comparison = history.compare(*orig, *cur);
+        const bool                      same       = comparison.same;
         if (same) {
             ImGui::Dummy({window_padding, window_padding});
             ImGui::SameLine();
@@ -440,7 +456,7 @@ void render_slice_history_legend(ImGuiWrapper &imgui, float window_padding)
         delta_line(cost_str, cur->cost - orig->cost, 0.005, buf, window_padding, value_x);
 
         if (!same) {
-            const std::vector<SettingChange> changes = SliceHistory::changed_settings(*orig, *cur);
+            const std::vector<SettingChange> &changes = comparison.changes;
             if (!changes.empty()) {
                 ImGui::Dummy({window_padding, window_padding});
                 ImGui::SameLine();
@@ -488,7 +504,7 @@ void render_slice_history_legend(ImGuiWrapper &imgui, float window_padding)
                 when += " (" + _u8L("current") + ")";
             ImGuiWrapper::text(when);
             if (ImGui::IsItemHovered() && rec.seq != orig->seq) {
-                const std::vector<SettingChange> changes = SliceHistory::changed_settings(*orig, rec);
+                const std::vector<SettingChange> &changes = history.compare(*orig, rec).changes;
                 if (!changes.empty())
                     show_changes_tooltip(imgui, changes);
             }
