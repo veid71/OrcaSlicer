@@ -393,7 +393,6 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "required_nozzle_HRC",
         "upward_compatible_machine",
         "is_infill_first",
-        "even_loops_flow_ratio", "loop_sequence", "even_loops_speed", "outermost_wall_control",
         // Orca
         "chamber_temperature",
         "chamber_minimal_temperature",
@@ -638,11 +637,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             //BBS: when enable arc fitting, we must re-generate perimeter
             || opt_key == "enable_arc_fitting"
             || opt_key == "print_order"
-            || opt_key == "wall_sequence"
-            || opt_key == "even_loops_speed"
-            || opt_key == "loop_sequence"
-            || opt_key == "outermost_wall_control"
-            || opt_key == "even_loops_flow_ratio" ) {
+            || opt_key == "wall_sequence") {
             osteps.emplace_back(posPerimeters);
             osteps.emplace_back(posEstimateCurledExtrusions);
             osteps.emplace_back(posInfill);

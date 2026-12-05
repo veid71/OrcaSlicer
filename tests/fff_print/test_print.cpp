@@ -4072,3 +4072,67 @@ TEST_CASE("Print validation warns about crossing sparse infill walls of more tha
     REQUIRE(validate_cubes(config, warnings).string.empty());
     CHECK(count_opt_key(warnings, "sparse_infill_strategy") == (warned ? 1u : 0u));
 }
+
+// The wave overhang and wall order settings are print settings of the regions: each one invalidates the step that
+// reads it and those after it, not the slicing.
+TEST_CASE("Changing a wave overhang or wall order setting keeps the slices", "[Print]")
+{
+    struct Change {
+        const char *key;
+        const char *from;
+        const char *to;
+        bool        keeps_walls;
+    };
+    const Change change = GENERATE(values<Change>({
+        // Read by the G-code export only.
+        { "wave_overhang_min_layer_time", "0", "5", true },
+        // Read by the wall generator.
+        { "staggered_perimeters", "0", "1", false },
+        { "outermost_wall_control", "1", "0", false },
+        { "even_loops_flow_ratio", "1.05", "1.1", false },
+        { "wave_overhang_outer_perimeters", "1", "2", false } }));
+    CAPTURE(change.key);
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    // init_print turns gcode_comments on in its own copy, so the re-apply below differs in the changed key only.
+    config.set_deserialize_strict({ { change.key, change.from }, { "gcode_comments", 1 } });
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model, config);
+    print.process();
+    print.set_gcode_file_ready();
+    REQUIRE(print.is_step_done(psGCodeExport));
+    REQUIRE(print.objects().front()->is_step_done(posSlice));
+    REQUIRE(print.objects().front()->is_step_done(posPerimeters));
+
+    config.set_deserialize_strict(change.key, change.to);
+    print.apply(model, config);
+    CHECK(print.objects().front()->is_step_done(posSlice));
+    CHECK(print.objects().front()->is_step_done(posPerimeters) == change.keeps_walls);
+    CHECK_FALSE(print.is_step_done(psGCodeExport));
+}
+
+// The supports leave out what the waves cover, so generating the walls again generates them again too when they do.
+TEST_CASE("Changing the walls regenerates the supports the wave overhangs cut", "[Print][Support]")
+{
+    const bool wave_overhangs = GENERATE(true, false);
+    CAPTURE(wave_overhangs);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "enable_support",                               1 },
+        { "wave_overhangs",                               wave_overhangs },
+        { "support_remaining_areas_after_wave_overhangs", 1 },
+        { "wall_loops",                                   2 },
+        { "gcode_comments",                               1 },
+    });
+    Print print;
+    Model model;
+    init_print({ TestMesh::overhang }, print, model, config);
+    print.process();
+    REQUIRE(print.objects().front()->is_step_done(posSupportMaterial));
+
+    config.set_deserialize_strict("wall_loops", "3");
+    print.apply(model, config);
+    CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
+    CHECK(print.objects().front()->is_step_done(posSupportMaterial) == ! wave_overhangs);
+}

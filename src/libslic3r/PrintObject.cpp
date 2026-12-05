@@ -1569,7 +1569,42 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "role_based_wipe_speed"
             || opt_key == "wipe_on_loops"
             || opt_key == "wipe_speed"
-            || opt_key == "gap_infill_volumetric_flow") {
+            || opt_key == "gap_infill_volumetric_flow"
+            // Orca: read by the wall generator, or compared by Layer::is_perimeter_compatible().
+            || opt_key == "staggered_perimeters"
+            || opt_key == "staggered_perimeter_flow_ratio"
+            || opt_key == "loop_sequence"
+            || opt_key == "even_loops_flow_ratio"
+            || opt_key == "even_loops_speed"
+            || opt_key == "outermost_wall_control"
+            || opt_key == "wave_overhangs"
+            || opt_key == "wave_overhangs_instead_of_bridges"
+            || opt_key == "wave_overhang_outer_perimeters"
+            || opt_key == "wave_overhang_perimeter_overlap"
+            || opt_key == "wave_overhang_minimum_width"
+            || opt_key == "wave_overhang_pattern"
+            || opt_key == "wave_overhang_line_spacing"
+            || opt_key == "wave_overhang_flow_mm3_per_mm"
+            || opt_key == "wave_overhang_spacing_mode"
+            || opt_key == "wave_overhang_seam_mode"
+            || opt_key == "wave_overhang_min_length"
+            || opt_key == "wave_overhang_max_iterations"
+            || opt_key == "wave_overhang_min_new_area"
+            || opt_key == "wave_overhang_corner_taper_enable"
+            || opt_key == "wave_overhang_line_spacing_corner"
+            || opt_key == "wave_overhang_corner_taper_distance"
+            || opt_key == "wave_overhang_corner_angle_threshold"
+            || opt_key == "wave_overhang_print_speed"
+            || opt_key == "wave_overhang_perimeter_speed"
+            || opt_key == "wave_overhang_travel_speed"
+            || opt_key == "wave_overhang_fan_speed"
+            || opt_key == "wave_overhang_aux_fan_speed"
+            || opt_key == "wave_overhang_nozzle_temp"
+            || opt_key == "wave_overhang_min_wave_time"
+            || opt_key == "wave_overhang_end_retract_length"
+            || opt_key == "wave_overhang_floor_perimeter_speed"
+            || opt_key == "wave_overhang_floor_speed_ramp"
+            || opt_key == "wave_overhang_debug_gcode") {
             steps.emplace_back(posPerimeters);
         } else if (
             opt_key == "small_area_infill_flow_compensation_model") {
@@ -1691,7 +1726,8 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "tree_support_branch_angle"
             || opt_key == "tree_support_branch_angle_organic"
             || opt_key == "tree_support_angle_slow"
-            || opt_key == "tree_support_wall_count") {
+            || opt_key == "tree_support_wall_count"
+            || opt_key == "support_remaining_areas_after_wave_overhangs") {
             steps.emplace_back(posSupportMaterial);
         } else if (
                opt_key == "bottom_shell_layers"
@@ -1767,7 +1803,10 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "infill_overhang_angle"
             || opt_key == "sparse_infill_strategy"
             // Orca: regions differing in it no longer share a sparse infill fill.
-            || opt_key == "sparse_infill_flow_ratio") {
+            || opt_key == "sparse_infill_flow_ratio"
+            || opt_key == "wave_overhang_floor_use_hilbert"
+            || opt_key == "wave_overhang_floor_hilbert_layers"
+            || opt_key == "wave_overhang_floor_hilbert_density") {
             steps.emplace_back(posInfill);
         } else if (opt_key == "sparse_infill_pattern"
                    || opt_key == "adaptive_infill_mode"
@@ -1788,7 +1827,9 @@ bool PrintObject::invalidate_state_by_config_options(
                    || opt_key == "skeleton_infill_density"
                    || opt_key == "skin_infill_density"
                    || opt_key == "infill_lock_depth"
-                   || opt_key == "skin_infill_depth") {
+                   || opt_key == "skin_infill_depth"
+            // Orca: the floor layers over the waves are typed in PrintObject::detect_surfaces_type().
+            || opt_key == "wave_overhang_floor_layers") {
             steps.emplace_back(posPrepareInfill);
         } else if (opt_key == "sparse_infill_density") {
             // One likely wants to reslice only when switching between zero infill to simulate boolean difference (subtracting volumes),
@@ -1905,7 +1946,6 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "bottom_solid_infill_flow_ratio"
             || opt_key == "outer_wall_flow_ratio"
             || opt_key == "inner_wall_flow_ratio"
-            || opt_key == "staggered_perimeter_flow_ratio"
             || opt_key == "overhang_flow_ratio"
             || opt_key == "internal_solid_infill_flow_ratio"
             || opt_key == "gap_fill_flow_ratio"
@@ -1920,7 +1960,12 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "spiral_starting_flow_ratio"
             || opt_key == "spiral_finishing_flow_ratio"
             || opt_key == "motor_resonance_avoidance"
-            || opt_key == "motor_resonance_speed_change") {
+            || opt_key == "motor_resonance_speed_change"
+            || opt_key == "wave_overhang_floor_print_speed"
+            || opt_key == "wave_overhang_floor_fan_speed"
+            || opt_key == "wave_overhang_floor_aux_fan_speed"
+            || opt_key == "wave_overhang_min_layer_time"
+            || opt_key == "wave_overhang_min_angle") {
             invalidated |= m_print->invalidate_step(psGCodeExport);
         } else if (opt_key == "brim_filament_id") {
             // The belt brim is built with the supports and takes its line width from the brim filament's nozzle.
@@ -1940,6 +1985,18 @@ bool PrintObject::invalidate_state_by_config_options(
             this->invalidate_all_steps();
             invalidated = true;
         }
+    }
+
+    // Orca: the supports leave out what the waves cover, and the walls decide that, see
+    // Layer::wave_overhang_covered_polygons. A wall run does not invalidate the supports on its own.
+    if (std::find(steps.begin(), steps.end(), posPerimeters) != steps.end()) {
+        auto waves_cut_supports = [](const ConfigOptionResolver &config) {
+            const auto *waves = config.option<ConfigOptionBool>("wave_overhangs");
+            const auto *cut   = config.option<ConfigOptionBool>("support_remaining_areas_after_wave_overhangs");
+            return waves != nullptr && cut != nullptr && waves->value && cut->value;
+        };
+        if (waves_cut_supports(old_config) || waves_cut_supports(new_config))
+            steps.emplace_back(posSupportMaterial);
     }
 
     sort_remove_duplicates(steps);
