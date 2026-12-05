@@ -2,6 +2,7 @@
 
 #include <ctime>
 #include <exception>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -75,36 +76,63 @@ std::string kind_label(const std::string &id)
 
 boost::filesystem::path log_path() { return boost::filesystem::path(data_dir()) / "print_log.json"; }
 
-json load_log()
+// Reads the log into `log`. Returns false, leaving `log` empty, when the file exists but cannot be
+// read or is not a log, so that the caller does not overwrite it.
+bool load_log(json &log)
 {
+    log = json::array();
     const boost::filesystem::path path = log_path();
-    if (!boost::filesystem::exists(path))
-        return json::array();
     try {
+        if (!boost::filesystem::exists(path))
+            return true;
         boost::nowide::ifstream in(path.string());
-        json                    log = json::parse(in);
-        return log.is_array() ? log : json::array();
+        json                    parsed = json::parse(in);
+        if (!parsed.is_array())
+            throw std::runtime_error("not a JSON array");
+        log = std::move(parsed);
+        return true;
     } catch (const std::exception &e) {
         BOOST_LOG_TRIVIAL(error) << "Print log: cannot read " << path.string() << ": " << e.what();
-        return json::array();
+        return false;
     }
+}
+
+// Moves a log that cannot be read aside, so a new one can be started without losing it. Returns
+// where it went, or an empty path if it could not be moved.
+boost::filesystem::path move_unreadable_log()
+{
+    const boost::filesystem::path path = log_path();
+    const boost::filesystem::path bad  = path.string() + ".bad-" + std::to_string(std::time(nullptr));
+    boost::system::error_code     ec;
+    boost::filesystem::rename(path, bad, ec);
+    if (ec) {
+        BOOST_LOG_TRIVIAL(error) << "Print log: cannot move " << path.string() << " aside: " << ec.message();
+        return {};
+    }
+    return bad;
 }
 
 bool save_log(const json &log)
 {
     const boost::filesystem::path path = log_path();
-    const boost::filesystem::path tmp  = path.string() + ".tmp";
+    boost::filesystem::path       tmp;
     try {
+        // Unique, so two instances saving at once do not write into one temporary file.
+        tmp = path.string() + "." + boost::filesystem::unique_path().string() + ".tmp";
         {
             boost::nowide::ofstream out(tmp.string());
-            out << log.dump(2);
+            // Text that is not valid UTF-8 (such as a project name) is stored with replacement characters.
+            out << log.dump(2, ' ', false, json::error_handler_t::replace);
             if (!out)
-                return false;
+                throw std::runtime_error("write failed");
         }
         boost::filesystem::rename(tmp, path);
         return true;
     } catch (const std::exception &e) {
         BOOST_LOG_TRIVIAL(error) << "Print log: cannot write " << path.string() << ": " << e.what();
+        boost::system::error_code ec;
+        if (!tmp.empty())
+            boost::filesystem::remove(tmp, ec);
         return false;
     }
 }
@@ -247,7 +275,19 @@ void log_print_result(int layer_number, double layer_z)
     if (result != nullptr)
         entry["print_time_s"] = result->print_statistics.modes[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal)].time;
 
-    json log = load_log();
+    json log;
+    if (!load_log(log)) {
+        const boost::filesystem::path bad = move_unreadable_log();
+        if (bad.empty()) {
+            show_error(wxGetApp().mainframe,
+                       format_wxstr(_L("The print log %1% could not be read. The result was not saved, so that the log is not overwritten."),
+                                    from_path(log_path())));
+            return;
+        }
+        show_info(wxGetApp().mainframe,
+                  format_wxstr(_L("The print log could not be read. It was renamed to %1% and a new log was started."), from_path(bad)),
+                  _L("Print Log"));
+    }
     log.push_back(std::move(entry));
     if (!save_log(log))
         show_error(wxGetApp().mainframe, format_wxstr(_L("The print log could not be saved to %1%."), from_path(log_path())));
@@ -322,8 +362,10 @@ public:
         auto *where = new wxStaticText(this, wxID_ANY, format_wxstr(_L("Saved in %1%"), from_path(log_path())));
         sizer->Add(where, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(10));
 
-        const json  log = load_log();
+        json        log;
         std::string text;
+        if (!load_log(log))
+            text = _u8L("The print log could not be read.") + "\n\n";
         for (auto it = log.rbegin(); it != log.rend(); ++it) {
             if (!it->is_object())
                 continue;
