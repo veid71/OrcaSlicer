@@ -2682,10 +2682,11 @@ void PerimeterGenerator::process_classic()
                     // The classic generator does not stagger perimeters, so there is no raised wall to keep last.
                     reorder_oddeven_loops(_even_odd, this->config->loop_sequence, loop_number, _outer_walls, false);
 
-                    ExtrusionEntityCollection _new_extrusion; // sort perimeters by the order
+                    ExtrusionEntitiesPtr _new_extrusion; // sort perimeters by the order, moving them over
+                    _new_extrusion.reserve(entities.entities.size());
                     for (int _ip = 0; _ip <= loop_number; _ip++)
-                        for (ExtrusionEntity* _extrusion : entities.entities) {
-                            if (abs(_even_odd[_ip]) == _extrusion->inset_idx) {
+                        for (ExtrusionEntity*& _extrusion : entities.entities) {
+                            if (_extrusion != nullptr && abs(_even_odd[_ip]) == _extrusion->inset_idx) {
                                 if (_even_odd[_ip] < 0) {
                                     ExtrusionLoop* _loop = static_cast<ExtrusionLoop*>(_extrusion);
                                     for (ExtrusionPath& _path : _loop->paths) {
@@ -2694,13 +2695,15 @@ void PerimeterGenerator::process_classic()
                                         _path.width *= _flow_ratio;
                                     }
                                 }
-                                _new_extrusion.append(*_extrusion);
+                                _new_extrusion.push_back(_extrusion);
+                                _extrusion = nullptr;
                             }
                         }
-                    entities.entities.clear();
-                    for (auto _extrusion : _new_extrusion) {
-                        entities.append(*_extrusion);
-                    }
+                    // Thin walls (inset_idx -1) have no place in the order and follow the loops.
+                    for (ExtrusionEntity* _extrusion : entities.entities)
+                        if (_extrusion != nullptr)
+                            _new_extrusion.push_back(_extrusion);
+                    entities.entities = std::move(_new_extrusion);
                 }
             }
             

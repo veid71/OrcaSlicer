@@ -2101,3 +2101,49 @@ TEST_CASE("Outermost wall control warns when brick layers and odd-even wall orde
                                       [](const StringObjectException &warning) { return warning.opt_key == "outermost_wall_control"; });
     CHECK(warned == (settings.warns ? 1 : 0));
 }
+
+namespace {
+
+// The number of thin walls (walls without a loop depth) on the middle layer of a 20x20x5 block with a 10mm long fin,
+// 0.5mm wide, sticking out of one side, which only a thin wall can print.
+size_t middle_layer_thin_walls(const char *wall_sequence)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "wall_generator",             "classic" },
+        { "layer_height",               0.2 },
+        { "initial_layer_print_height", 0.2 },
+        { "nozzle_diameter",            "0.4" },
+        { "outer_wall_line_width",      0.42 },
+        { "inner_wall_line_width",      0.45 },
+        // Odd-even needs three walls to reorder.
+        { "wall_loops",                 3 },
+        { "detect_thin_wall",           true },
+        { "sparse_infill_density",      "15%" },
+        { "wall_sequence",              wall_sequence },
+    });
+    TriangleMesh block = make_cube(20., 20., 5.);
+    TriangleMesh fin   = make_cube(10., 0.5, 5.);
+    fin.translate(20.f, 10.f, 0.f);
+    block.merge(fin);
+    Print print;
+    init_and_process_print({ block }, print, config);
+    const auto layers = print.objects().front()->layers();
+    // 25 layers; odd-even leaves the first one alone.
+    const Layer *layer = layers[layers.size() / 2];
+    size_t thin_walls = 0;
+    for (const LayerRegion *region : layer->regions())
+        for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+            if (entity->inset_idx < 0)
+                ++ thin_walls;
+    return thin_walls;
+}
+
+} // namespace
+
+TEST_CASE("Odd-even wall order keeps the thin walls of the classic generator", "[Perimeters]")
+{
+    const size_t inner_outer = middle_layer_thin_walls("inner wall/outer wall");
+    REQUIRE(inner_outer > 0);
+    CHECK(middle_layer_thin_walls("odd-even wall") == inner_outer);
+}
