@@ -303,6 +303,11 @@ void ExtrusionLoop::split_at(const Point &point, bool prefer_non_overhang, const
     p1.is_even = p2.is_even = path.is_even;
     p1.z_offset = p2.z_offset = path.z_offset;
     p1.extrusion_multiplier = p2.extrusion_multiplier = path.extrusion_multiplier;
+    p1.wave_overhang                 = p2.wave_overhang                 = path.wave_overhang;
+    p1.wave_overhang_floor           = p2.wave_overhang_floor           = path.wave_overhang_floor;
+    p1.wave_overhang_perimeter       = p2.wave_overhang_perimeter       = path.wave_overhang_perimeter;
+    p1.wave_overhang_floor_perimeter = p2.wave_overhang_floor_perimeter = path.wave_overhang_floor_perimeter;
+    p1.wave_overhang_floor_distance  = p2.wave_overhang_floor_distance  = path.wave_overhang_floor_distance;
     path.polyline.split_at(p, &p1.polyline, &p2.polyline);
 
     if (this->paths.size() == 1) {
