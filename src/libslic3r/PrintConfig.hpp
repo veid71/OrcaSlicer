@@ -1132,6 +1132,12 @@ extern void compute_filament_override_value(const std::string& opt_key, const Co
 
 void handle_legacy_sla(DynamicPrintConfig &config);
 
+// The post-processing scripts (post_process) of a config: commands it runs on this computer after slicing. A config
+// read from someone else's file must not run them unasked (compare PrusaSlicer CVE-2023-47268).
+std::vector<std::string> post_process_scripts(const DynamicPrintConfig &config);
+// Clears post_process, if the config has it.
+void remove_post_process_scripts(DynamicPrintConfig &config);
+
 class StaticPrintConfig : public StaticConfig
 {
 public:

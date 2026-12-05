@@ -9122,6 +9122,39 @@ static void log_substitutions(const PresetsConfigSubstitutions& substitutions, c
 
 // After the settings of a project or a G-code were loaded into the presets: size the per-filament project
 // lists to the loaded filament count, and drop state only a connected printer may set.
+// A file's post-processing scripts run on this computer at the next slice or export (for Bambu printers at
+// every slice), so a project, its embedded presets or a G-code file must not bring them in unasked (compare
+// PrusaSlicer CVE-2023-47268). Scripts the selected process preset already has are the user's own and pass.
+// Otherwise the user is asked, and unless they keep them, they are removed from `configs` before loading.
+static void confirm_file_post_process_scripts(wxWindow *parent, const std::string &file, const std::vector<DynamicPrintConfig *> &configs)
+{
+    const std::vector<std::string> own = post_process_scripts(wxGetApp().preset_bundle->prints.get_edited_preset().config);
+    std::vector<std::string>       foreign;
+    for (const DynamicPrintConfig *config : configs)
+        for (const std::string &script : post_process_scripts(*config))
+            if (std::find(own.begin(), own.end(), script) == own.end() && std::find(foreign.begin(), foreign.end(), script) == foreign.end())
+                foreign.push_back(script);
+    if (foreign.empty())
+        return;
+
+    wxString list;
+    for (const std::string &script : foreign)
+        list += "\n    " + from_u8(script);
+    // TRN %1% is a file name, %2% the list of commands it contains, one per line.
+    MessageDialog dlg(parent,
+                      format_wxstr(_L("\"%1%\" contains post-processing scripts. They run as programs on this computer each time "
+                                      "the G-code is exported or, on some printers, sliced:\n%2%\n\n"
+                                      "Only keep them if you trust where this file came from. Keep the scripts?"),
+                                   from_path(boost::filesystem::path(file).filename()), list),
+                      _L("Post-processing scripts in file"), wxYES_NO | wxNO_DEFAULT | wxICON_WARNING);
+    dlg.SetButtonLabel(wxID_YES, _L("Keep scripts"));
+    dlg.SetButtonLabel(wxID_NO, _L("Remove scripts"));
+    if (dlg.ShowModal() == wxID_YES)
+        return;
+    for (DynamicPrintConfig *config : configs)
+        remove_post_process_scripts(*config);
+}
+
 static void sync_loaded_project_filament_config(DynamicConfig& proj_cfg)
 {
     ConfigOptionStrings* filament_color = proj_cfg.opt<ConfigOptionStrings>("filament_colour");
@@ -9864,6 +9897,14 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                         }
                     }
 
+                    // Orca: the project's own post-processing scripts, in its config and its embedded presets, need consent.
+                    if (load_config) {
+                        std::vector<DynamicPrintConfig *> configs{&config_loaded};
+                        for (Preset *preset : project_presets)
+                            configs.push_back(&preset->config);
+                        confirm_file_post_process_scripts(q, path.string(), configs);
+                    }
+
                     // BBS:: project embedded presets (skipped for published projects: the author's
                     // embedded presets must not pollute the receiver's library, the overlay applies
                     // the published keys to the receiver's own presets instead).
@@ -10316,6 +10357,11 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
 
                 // BBS:: project embedded presets
                 if (project_presets.size() > 0) {
+                    // Orca: their post-processing scripts need consent.
+                    std::vector<DynamicPrintConfig *> configs;
+                    for (Preset *preset : project_presets)
+                        configs.push_back(&preset->config);
+                    confirm_file_post_process_scripts(q, path.string(), configs);
                     // load project embedded presets
                     PresetsConfigSubstitutions preset_substitutions;
                     PresetBundle &             preset_bundle = *wxGetApp().preset_bundle;
@@ -19045,6 +19091,8 @@ void Plater::load_gcode(const wxString& filename)
     };
     if (previous) {
         try {
+            // A G-code file's post-processing scripts would run when its settings are used for the next export.
+            confirm_file_post_process_scripts(this, path, {&*file_config});
             preset_bundle->load_config_model(path, std::move(*file_config));
             m_gcode_settings_loaded = true;
         } catch (const std::exception& ex) {

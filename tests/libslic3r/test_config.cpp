@@ -2202,3 +2202,23 @@ TEST_CASE("effective_physical_extruder_map - degenerate nozzle count still yield
     // Never hand back an empty map: several consumers index it as a raw vector.
     REQUIRE(effective_physical_extruder_map(nullptr, 0).values == std::vector<int>{0});
 }
+
+// A project's post_process scripts run on this computer, so the GUI asks before loading them: these helpers find
+// the non-blank script lines and remove them.
+TEST_CASE("Post-processing scripts are found and removed from a config", "[Config]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    CHECK(post_process_scripts(config).empty());
+
+    config.set_key_value("post_process", new ConfigOptionStrings({"python3 tweak.py", "  ", "", "echo done"}));
+    CHECK(post_process_scripts(config) == std::vector<std::string>{"python3 tweak.py", "echo done"});
+
+    remove_post_process_scripts(config);
+    CHECK(post_process_scripts(config).empty());
+    REQUIRE(config.option<ConfigOptionStrings>("post_process") != nullptr);
+    CHECK(config.option<ConfigOptionStrings>("post_process")->values.empty());
+
+    DynamicPrintConfig without;
+    remove_post_process_scripts(without);
+    CHECK_FALSE(without.has("post_process"));
+}

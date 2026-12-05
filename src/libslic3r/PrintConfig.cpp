@@ -15509,6 +15509,22 @@ bool is_XL_printer(const PrintConfig &cfg)
 {
     return is_XL_printer(cfg.printer_notes.value);
 }
+std::vector<std::string> post_process_scripts(const DynamicPrintConfig &config)
+{
+    std::vector<std::string> scripts;
+    if (const auto *opt = config.option<ConfigOptionStrings>("post_process"))
+        for (const std::string &line : opt->values)
+            if (line.find_first_not_of(" \t\r\n") != std::string::npos)
+                scripts.push_back(line);
+    return scripts;
+}
+
+void remove_post_process_scripts(DynamicPrintConfig &config)
+{
+    if (auto *opt = config.option<ConfigOptionStrings>("post_process"))
+        opt->values.clear();
+}
+
 } // namespace Slic3r
 
 #include <cereal/types/polymorphic.hpp>
