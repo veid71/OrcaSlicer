@@ -37,7 +37,7 @@ const std::set<std::string> &ignored_keys()
     return keys;
 }
 
-SliceSettingsSnapshot capture_settings(const PresetBundle &presets, const Model &model, const DynamicPrintConfig &plate_config)
+SliceSettingsSnapshot capture_settings(const PresetBundle &presets, const std::vector<ModelObject *> &objects, const DynamicPrintConfig &plate_config)
 {
     auto capture = [](const PresetCollection &collection, SliceSettingsSnapshot::Collection &out) {
         out.selected = collection.get_selected_preset_name();
@@ -49,7 +49,7 @@ SliceSettingsSnapshot capture_settings(const PresetBundle &presets, const Model 
     capture(presets.printers, snap.printers);
     snap.filament_presets = presets.filament_presets;
     snap.project_config   = presets.project_config;
-    for (const ModelObject *object : model.objects) {
+    for (const ModelObject *object : objects) {
         snap.object_names[object->id().id]   = object->name;
         snap.object_configs[object->id().id] = object->config.get();
         for (const ModelVolume *volume : object->volumes)
@@ -129,7 +129,7 @@ bool same_global_settings(const DynamicPrintConfig &a, const DynamicPrintConfig 
 } // namespace
 
 bool SliceHistory::record(size_t plate, const DynamicPrintConfig &plate_config, const Print &print, const GCodeProcessorResult &result,
-                          const PresetBundle &presets, const Model &model)
+                          const PresetBundle &presets, const std::vector<ModelObject *> &objects)
 {
     SliceRecord rec;
     rec.plate     = plate;
@@ -140,7 +140,7 @@ bool SliceHistory::record(size_t plate, const DynamicPrintConfig &plate_config, 
     rec.length_mm   = ps.total_used_filament;
     rec.cost        = ps.total_cost;
     rec.full_config = print.full_print_config();
-    rec.settings    = capture_settings(presets, model, plate_config);
+    rec.settings    = capture_settings(presets, objects, plate_config);
 
     if (const SliceRecord *last = latest(plate);
         last != nullptr && same_settings(*last, rec) && std::abs(last->time_s - rec.time_s) < 1. && std::abs(last->weight_g - rec.weight_g) < 0.01)

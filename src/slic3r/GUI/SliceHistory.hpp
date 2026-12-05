@@ -12,7 +12,7 @@
 
 namespace Slic3r {
 
-class Model;
+class ModelObject;
 class Print;
 class PresetBundle;
 struct GCodeProcessorResult;
@@ -34,7 +34,7 @@ struct SliceSettingsSnapshot
     Collection                          prints, filaments, printers;
     std::vector<std::string>            filament_presets;
     DynamicPrintConfig                  project_config;
-    // Keyed by ObjectID, which stays stable while the object exists.
+    // The objects on the sliced plate, keyed by ObjectID, which stays stable while the object exists.
     std::map<size_t, DynamicPrintConfig> object_configs;
     std::map<size_t, DynamicPrintConfig> volume_configs;
     std::map<size_t, std::string>        object_names;
@@ -77,10 +77,12 @@ class SliceHistory
 public:
     static constexpr size_t kMaxRecords = 30;
 
-    // Adds a finished slice. Returns false when it repeats the plate's latest slice (same settings
-    // and same results), which happens when a plate that is already sliced is reported again.
+    // Adds a finished slice. `objects` are the objects on the sliced plate: only their overrides are
+    // recorded, so comparing and restoring a slice leaves the objects of other plates alone.
+    // Returns false when it repeats the plate's latest slice (same settings and same results), which
+    // happens when a plate that is already sliced is reported again.
     bool record(size_t plate, const DynamicPrintConfig &plate_config, const Print &print, const GCodeProcessorResult &result, const PresetBundle &presets,
-                const Model &model);
+                const std::vector<ModelObject *> &objects);
     void clear();
 
     const std::deque<SliceRecord> &records() const { return m_records; }
