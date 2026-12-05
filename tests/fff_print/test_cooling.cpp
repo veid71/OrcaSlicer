@@ -414,3 +414,25 @@ TEST_CASE("Layer cooling slowdown keeps outer walls out of the resonance avoidan
     for (size_t i = 0; i < with.size(); ++i)
         CHECK(with[i].time > 0.99 * std::min(without[i].time, minimum_layer_time));
 }
+
+// A small cube prints every layer faster than slow_down_layer_time, so the auxiliary fan runs at the short-layer
+// speed (80% is S204) instead of its base speed of 0, and stays at its base speed while the option is disabled.
+TEST_CASE("Auxiliary fan speeds up on short layers", "[Cooling]")
+{
+    const int short_layer_speed = GENERATE(-1, 80);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "auxiliary_fan",                true },
+        { "layer_height",                 0.2 },
+        { "close_fan_the_first_x_layers", 1 },
+    });
+    config.set_key_value("additional_cooling_fan_speed", new ConfigOptionInts{0});
+    config.set_key_value("additional_cooling_fan_speed_short_layer", new ConfigOptionInts{short_layer_speed});
+    config.set_key_value("slow_down_layer_time", new ConfigOptionFloats{1000.});
+    config.set_key_value("fan_cooling_layer_time", new ConfigOptionFloats{2000.});
+    const std::string gcode = slice({ cube(5) }, config);
+    if (short_layer_speed < 0)
+        CHECK(gcode.find("M106 P2 S204") == std::string::npos);
+    else
+        CHECK(gcode.find("M106 P2 S204") != std::string::npos);
+}

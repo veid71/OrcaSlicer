@@ -6,6 +6,8 @@
 #include "libslic3r/Circle.hpp"
 #include "CoolingBuffer.hpp"
 #include "GCodeProcessor.hpp"
+#include "libslic3r/ExtrusionEntity.hpp"
+#include <cmath>
 #include <algorithm>
 #include <array>
 #include <boost/algorithm/string/predicate.hpp>
@@ -997,7 +999,17 @@ std::string CoolingBuffer::apply_layer_cooldown(
     int  supp_interface_fan_speed = 0;
     bool ironing_fan_control= false; // ORCA: Add support for ironing fan speed control
     int  ironing_fan_speed   = 0; // ORCA: Add support for ironing fan speed control
-    auto change_extruder_set_fan = [ this, layer_id, layer_time, &new_gcode, part_cooling_fan_min_pwm,
+    // Orca: whether this layer prints overhang walls or bridges, from the role tags GCode writes for the
+    // G-code processor, which unlike the fan markers exist whether or not the part fan reacts to overhangs.
+    const bool layer_has_overhang = [&gcode]() {
+        for (ExtrusionRole role : {erOverhangPerimeter, erBridgeInfill, erInternalBridgeInfill}) {
+            const std::string tag = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role) + ExtrusionEntity::role_to_string(role) + "\n";
+            if (gcode.find(tag) != std::string::npos)
+                return true;
+        }
+        return false;
+    }();
+    auto change_extruder_set_fan = [ this, layer_id, layer_time, layer_has_overhang, &new_gcode, part_cooling_fan_min_pwm,
         &overhang_fan_control, &overhang_fan_speed,
         &internal_bridge_fan_control, &internal_bridge_fan_speed,
         &supp_interface_fan_control, &supp_interface_fan_speed,
@@ -1112,6 +1124,25 @@ std::string CoolingBuffer::apply_layer_cooldown(
             internal_bridge_fan_speed = 0; // ORCA: Add support for separate internal bridge fan speed control
             ironing_fan_control = false; // ORCA: Add support for ironing fan speed control
             ironing_fan_speed = 0; // ORCA: Add support for ironing fan speed control
+        }
+        // Orca: auxiliary fan boosts, past the first layer and the no-cooling layers. The auxiliary fan is slow to
+        // change speed, so both act on whole layers: short layers ramp it up like the part fan, and layers with
+        // overhangs or bridges run it at least at the overhang speed.
+        if (layer_id > 0 && int(layer_id) >= close_fan_the_first_x_layers) {
+            const int short_layer_speed = m_config.additional_cooling_fan_speed_short_layer.get_at(m_current_extruder);
+            if (short_layer_speed > additional_fan_speed_new) {
+                const float slow_down_layer_time   = float(m_config.slow_down_layer_time.get_at(m_current_extruder));
+                const float fan_cooling_layer_time = float(m_config.fan_cooling_layer_time.get_at(m_current_extruder));
+                if (layer_time < slow_down_layer_time)
+                    additional_fan_speed_new = short_layer_speed;
+                else if (layer_time < fan_cooling_layer_time) {
+                    const float t = (layer_time - slow_down_layer_time) / (fan_cooling_layer_time - slow_down_layer_time);
+                    additional_fan_speed_new = int(std::floor(t * additional_fan_speed_new + (1.f - t) * short_layer_speed) + 0.5f);
+                }
+            }
+            const int overhang_speed = m_config.additional_cooling_fan_speed_overhang.get_at(m_current_extruder);
+            if (layer_has_overhang && overhang_speed > additional_fan_speed_new)
+                additional_fan_speed_new = overhang_speed;
         }
         // A tool change may keep the same configured base fan speed while the physical fan is
         // still running at the previous filament's overhang speed. Restore the base speed before

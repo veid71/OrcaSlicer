@@ -1636,7 +1636,7 @@ static std::vector<std::string> s_Preset_filament_options {/*"filament_colour", 
     // Profile compatibility
     "filament_vendor", "compatible_prints", "compatible_prints_condition", "compatible_printers", "compatible_printers_condition", "inherits",
     //BBS
-    "filament_wipe_distance", "additional_cooling_fan_speed",
+    "filament_wipe_distance", "additional_cooling_fan_speed", "additional_cooling_fan_speed_short_layer", "additional_cooling_fan_speed_overhang",
     "nozzle_temperature_range_low", "nozzle_temperature_range_high",
     "filament_extruder_variant",
     //SoftFever

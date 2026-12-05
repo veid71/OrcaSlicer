@@ -5026,6 +5026,8 @@ void TabFilament::build()
 
         optgroup = page->new_optgroup(L("Auxiliary part cooling fan"), L"param_cooling_aux_fan");
         optgroup->append_single_option_line("additional_cooling_fan_speed", "material_cooling#auxiliary-part-cooling-fan", 0);
+        optgroup->append_single_option_line("additional_cooling_fan_speed_short_layer");
+        optgroup->append_single_option_line("additional_cooling_fan_speed_overhang");
 
         optgroup = page->new_optgroup(L("Exhaust fan"),L"param_cooling_exhaust");
 
@@ -5260,6 +5262,8 @@ void TabFilament::toggle_options()
 
         toggle_line("additional_cooling_fan_speed", printer_cfg.opt_bool("auxiliary_fan"), 256 + variant_index,
             _L("Enable the auxiliary fan in the printer profile to use this setting."));
+        for (auto el : {"additional_cooling_fan_speed_short_layer", "additional_cooling_fan_speed_overhang"})
+            toggle_line(el, printer_cfg.opt_bool("auxiliary_fan"), -1, _L("Enable the auxiliary fan in the printer profile to use this setting."));
 
         bool support_air_filtration = printer_cfg.opt_bool("support_air_filtration");
         for (auto el : {"activate_air_filtration", "during_print_exhaust_fan_speed", "complete_print_exhaust_fan_speed"})

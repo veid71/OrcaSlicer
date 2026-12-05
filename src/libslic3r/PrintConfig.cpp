@@ -5950,6 +5950,27 @@ void PrintConfigDef::init_fff_params()
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionInts { 0 });
 
+    def = this->add("additional_cooling_fan_speed_short_layer", coInts);
+    def->label = L("Speed for short layers");
+    def->tooltip = L("Speeds the auxiliary fan up on layers that print quickly: from the fan speed above at the layer time set by "
+                     "\"Layer time\" in the cooling settings, up to this speed at the slow-down layer time and below. "
+                     "Useful for small features in a hot chamber. -1 disables it.");
+    def->sidetext = "%";
+    def->min = -1;
+    def->max = 100;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInts { -1 });
+
+    def = this->add("additional_cooling_fan_speed_overhang", coInts);
+    def->label = L("Speed for overhang and bridge layers");
+    def->tooltip = L("Runs the auxiliary fan at least at this speed for the whole of every layer that has overhang walls or bridges. "
+                     "The whole layer is used because an auxiliary fan takes seconds to change speed. -1 disables it.");
+    def->sidetext = "%";
+    def->min = -1;
+    def->max = 100;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInts { -1 });
+
     def = this->add("close_additional_fan_first_x_layers", coInts);
     def->label = L("For the first");
     def->tooltip = L("Set special auxiliary cooling fan for the first certain layers.");
