@@ -11,6 +11,36 @@ same as upstream's.
 
 Nothing at the moment.
 
+## 2026-12-06: bug hunt, round 5
+
+Reviewed the four new features, re-checked the round 4 fixes, and looked at the calibration tools for the first time.
+
+### Fixes to round 4 fixes
+- Pinned settings read numbers with a decimal point whatever the computer's language; with a German or French
+  locale, 0.4 was refused. Line widths and other "mm or %" settings also accept a decimal comma. (7fe7e5da7)
+- Textures load again when they sit beside the model's folder (`source/model.obj` + `../textures/x.png`): references
+  may go up to two folders above the model, and `textures/` folders are searched. glTF, FBX and DAE files can no
+  longer make Windows open network paths either. (9d3b0d8dc)
+- Moonraker: the fallback print path drops a leading slash, and the 3MF upload copy keeps its `.3mf` name. (18caa5aee)
+
+### Your new features
+- Auto-save only overwrites your own Orca projects (opened with their settings, or saved with Save / Save As), not a
+  downloaded model, a PrusaSlicer 3MF or a geometry-only file; those wait for Ctrl+S. (5251baa1c)
+- Mid-layer pause: not in the wipe-into-object purge pass, so the other objects on the layer finish first; the
+  preview legend gives each pause its own time. (829a52891, 39125952d)
+- Temperature drops count from the temperature in effect, so temperature towers and custom temperature changes keep
+  their values (towers turn the drops off), the lowered temperature is put back before the end G-code, and
+  RepRapFirmware's G10 is understood. Overhang fan by angle with the 0% threshold no longer gives flat walls more fan
+  than slight overhangs. (4b39a0667)
+
+### Calibration
+- A new project clears the calibration mode; a cube added after a pressure advance or VFA test no longer prints with
+  the test's per-layer changes. (92b06e612)
+- The VFA dialog checks for Shake&Tune resonance bands each time it opens; the PA dialog takes its defaults from the
+  filament picked in it; a range whose step does not divide it ends on the last whole step (40 to 200 by 15 ends at
+  190) so the printed values match the labels; on Klipper, PA tests set the filament's pressure advance again at
+  the end, and PA, input shaping and cornering tests remind you to run FIRMWARE_RESTART before the next print. (27dae62ff)
+
 ## 2026-12-06: new features
 
 - **Lower nozzle temperature for bridges and for short layers** (both off by default). Filament > Print
@@ -37,8 +67,8 @@ Nothing at the moment.
 ## 2026-12-06: bug hunt, round 4
 
 ### Security
-- Opening a G-code file can no longer write outside Orca's memory through a bad `filament_map` or a Simplify3D header
-  that names more extruders than it gives values for. (042bb5591)
+- Opening a G-code file can no longer write outside Orca's memory through a bad `filament_map`. (A guard for
+  Simplify3D headers was added too, though this Orca does not currently read Simplify3D files.) (042bb5591)
 - The release notes, privacy update and cloud pages open only http and https links, not `file:`, network or other
   links that start programs. (45d45dd6b)
 - `repeat()` in custom G-code is limited to a million elements, so a downloaded profile cannot exhaust the memory.
