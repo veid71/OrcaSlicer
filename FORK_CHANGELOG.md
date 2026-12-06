@@ -9,14 +9,16 @@ same as upstream's.
 
 ## In progress
 
-- **Auto-save project.** Preferences, next to the crash-recovery backup: saves a project that already has a file
-  every few minutes when it has unsaved changes. On by default, every 5 minutes.
 - **Pause before an object in the middle of a layer.** A per-object setting: pause right before that object prints
   at the given heights, to drop in magnets or nuts while the other objects carry on.
 - **Lower nozzle temperature for bridges and for short layers.** Two filament toggles, each with its own drop.
 
 ## 2026-12-06: new features
 
+- **Auto-save project** (on by default, every 5 minutes; Preferences, next to Auto backup). Saves a project that
+  already has a 3MF file, the same way Ctrl+S does, whenever it has unsaved changes. It never asks for a file name,
+  skips loaded G-code, and waits while a dialog is open, a gizmo or text edit is in progress, or another save is
+  running. A short notification shows each save; a failed save shows one warning. (47fe362dd)
 - **Part fan speed by overhang angle** (off by default). Filament > Cooling > "Overhang fan speed by overhang
   angle", with four speeds for the overhang bands 10-25%, 25-50%, 50-75% and 75-100% unsupported (defaults 40, 60,
   80 and 100%). Bridges keep the single overhang fan speed; walls printed over nothing take the steepest band; the
