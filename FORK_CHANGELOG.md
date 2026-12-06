@@ -14,7 +14,7 @@ Nothing at the moment.
 ## 2026-12-06: X-Max 3 start G-code
 
 The Qidi X-Max 3 profiles (0.2, 0.4, 0.6 and 0.8 nozzle) get their own start G-code; the X-Plus 3 and X-Smart 3,
-which shared it, are unchanged (the X-Smart 3 has no chamber heater). Qidi profile version 02.04.00.24. (COMMIT)
+which shared it, are unchanged (the X-Smart 3 has no chamber heater). Qidi profile version 02.04.00.24. (024bddbf6)
 
 - The chamber heater starts right after homing (`M141`), so it warms up while the bed heats and is probed, instead of
   only after the bed mesh. The early `M141 S0` is gone.
