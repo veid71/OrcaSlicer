@@ -1,0 +1,140 @@
+# Fork changelog
+
+What this fork (`veid71/OrcaSlicer`, branch `qidi-features`) adds to and changes from upstream OrcaSlicer. Newest
+first. The fork is tuned for a Qidi X-Max 3 (Klipper, Moonraker, Qidi Box). Every entry names its commits, so
+`git show <commit>` gives the details. Ideas not built yet are in [FORK_TODO.md](FORK_TODO.md).
+
+Settings the fork adds are **off by default** unless an entry says otherwise, so a print made with them off is the
+same as upstream's.
+
+## In progress
+
+- **Auto-save project.** Preferences, next to the crash-recovery backup: saves a project that already has a file
+  every few minutes when it has unsaved changes. On by default, every 5 minutes.
+- **Part fan speed by overhang angle.** Filament > Cooling: a toggle and four fan speeds, one per overhang band.
+- **Pause before an object in the middle of a layer.** A per-object setting: pause right before that object prints
+  at the given heights, to drop in magnets or nuts while the other objects carry on.
+- **Lower nozzle temperature for bridges and for short layers.** Two filament toggles, each with its own drop.
+
+## 2026-12-06: bug hunt, round 4
+
+### Security
+- Opening a G-code file can no longer write outside Orca's memory through a bad `filament_map` or a Simplify3D header
+  that names more extruders than it gives values for. (042bb5591)
+- The release notes, privacy update and cloud pages open only http and https links, not `file:`, network or other
+  links that start programs. (45d45dd6b)
+- `repeat()` in custom G-code is limited to a million elements, so a downloaded profile cannot exhaust the memory.
+  (e55743188)
+- OBJ material and texture files, and glTF/FBX textures, must be in the model's folder or below it. Network paths
+  (`\\server\...`, `file://server/...`) are refused before Windows touches them, which could leak the login hash.
+  Textures over 256 MiB are refused. An OBJ pointing at a texture elsewhere on the disk now loads without it.
+  (d11353203)
+- STL, OBJ and AMF files can no longer bring infinite or absurdly large coordinates into slicing: OBJ and AMF files
+  with one are refused, and STL files skip that facet, as upstream already did for NaN. (12fa6226a, d73c7b2d8)
+- Removed an unused OBJ parser that could overflow its stack. (917845058)
+
+### Printer connection (Moonraker / Qidi)
+- A print starts on the printer its file was uploaded to, even if another printer is selected during the upload.
+  (30b96b79e)
+- The folder typed in the send dialog is used. (72f399647, d918e8071)
+- Sending the same plate twice no longer corrupts or deletes the upload. (f3dbf7fb6)
+- Live status works with an IPv6 printer address. (6d9c4ce4a)
+- A printer reporting an unexpected file name type no longer freezes the status. (413fb31c4)
+
+### Your features
+- Project notes edits stay unsaved until the project is saved; clicking an object used to make the project look
+  saved, so closing Orca lost them. (18db56f4b)
+- Slice history: **Undo restore** puts back every setting a restore replaced; Ctrl+Z only undoes object and plate
+  settings. (04ee77efa)
+- Pinned settings accept a decimal comma ("1,5") and refuse values that are not one number. The cost table numbers
+  different objects that share a name. (05c66bf61)
+
+### Printing
+- Motor resonance avoidance no longer slows the whole print to the first layer's jerk. (45d45dd6b)
+- An SVG with a very long path no longer hangs the import. (ec3433995)
+
+## 2026-12-06: bug hunt, round 3
+
+- Web pages: only http and https links open in the browser; the Home page asks only for files in the recent list and
+  stays on its own page; project and preset names are no longer read as HTML. (563c5bce6, 0dad7192f, e244d2822,
+  e02ae7c06)
+- PrusaSlicer 3MF files are checked for impossible coordinates like Orca's own. (24f164b92)
+- Motor resonance avoidance plans with the corner speed Klipper really uses. (94057eb66, bee2d74da, 53d5f75c4)
+- Wave overhangs keep their seeds with extra shells; parallel mesh checks no longer share their failure between
+  parts. (f041a96a5, 4b0dfadff)
+- Open security items written down in FORK_TODO.md. (925f805a0)
+
+## 2026-12-06: bug hunt, round 2
+
+### Security
+- Imported and subscribed presets ask before bringing post-processing scripts. (0a4487dd4)
+- CLI output and system preset paths stay inside their folders; a preset whose `inherits` loops back no longer
+  crashes Orca; preset bundles are checked for size and confined to their folder. (a0861ad72, 981953754, 379670ec7,
+  0177b3a5f)
+- 3MF files with coordinates too large to slice are refused. (37f82b3d2)
+
+### Printing
+- Wave overhangs: temperature and fans change once per wave region instead of every line; the minimum layer time
+  counts the whole layer from the first wave; the nozzle retracts before the pause; debug G-code is off by default;
+  perforated overhangs slice in seconds instead of minutes. (40a70bd5e, ebdb97d9a, 8b808b81d, 2cc597a6f, ca0460956,
+  8fa1e8e4c)
+- Staggered walls get their flow ratio on every raised piece. (ff5f67734)
+
+### Your features
+- Slice history records only finished exports, once per G-code. Cost by object uses the masses the preview loaded.
+  Override badges count layer ranges as the Objects list does. Shake&Tune import closes without waiting. (99a678a07,
+  cc719cfb2, 3ab243e8a, 60017b08c)
+
+## 2026-12-05: bug hunt, round 1
+
+### Security
+- Opening a project, G-code file or preset asks before loading post-processing scripts (the flaw behind
+  PrusaSlicer's CVE-2023-47268). (e9247e875)
+- Downloads of profile updates, resources and the network plugin verify the server's certificate; a print host's CA
+  file is used. (312656f43, 21e7302eb, 14d0d82ee)
+- 3MF plate file names cannot lead outside the project; entry sizes are checked before allocating. (c159c5998,
+  8c4fae0d1, 5d8df711f)
+- A printer's web page is limited in what it can open and send; the ElegooLink page only uploads files you pick; the
+  UltiMaker password is no longer logged. (b3e4c0369, 30e2b4025, 2e1a9ca2f)
+- Values read from the printer (Qidi Box count, Moonraker fields, Shake&Tune downloads) are checked. (fb0323a56,
+  616f17d9d, cb769afcb)
+
+### Printing
+- Shake&Tune: the max-accel search no longer hangs, bad recordings are refused, decompression is bounded.
+  (1cfe15e62, cdea57217, 4a1b67921)
+- Wave overhangs keep supports and fill where they skip, keep their flags across seams, and drop old footprints;
+  brick layers keep the first and last layers flat; odd-even walls keep thin walls in order; the part fan keeps
+  running under aux-fan-only wave markers. (ccc113c9a, 04c23653a, f106bfeb9, 9204f0f36, e506916ac, 7d47db76b and
+  related commits)
+- **Default changed:** continuous walls across modifiers is off by default. (c3cf0ebf6)
+
+### Your features
+- Fixes to override badges, toolpath picking, slice history, print log, pinned settings, translations. (23b46ee7d
+  to 19fffbb63, b0dfbd40a, a9af073d6, 7c76d5b2b)
+
+## 2026-12-04 to 12-05: ported from other forks
+
+- **Moonraker:** Orca's placeholder access code is not sent as an API key (Jacob10383). (b53bb2e2b)
+- **Motor resonance avoidance, Shake&Tune import, split PA line test** (HarrierPigeon). (886864aeb to f4966faac,
+  0f3332481 to a55ee96ec)
+- **Wave overhangs, staggered walls, odd-even walls, brick layers, continuous walls across modifiers**
+  (TheCorruptedEngineer / Nanashi). (d4b133d00, 21a07c125, 82323de74, 7af070c70, c707f55a9, eee1a839f)
+- **Extra start time** printer setting for Klipper's preparation time in the estimate. (544f27ae4)
+- **Smarter auxiliary fan:** faster on short layers and overhang layers. (ed8bdfda0)
+
+## 2026-12-04: new features
+
+- **Slice comparison:** compare every slice with a pinned original, revert to it ("Matches the original" after a
+  revert), and a slice history per plate. (5a37a4d81)
+- **Project notes** saved in the 3MF. (8c928821d)
+- **Filament cost** per object, per plate and for all plates. (2a5dfab26)
+- **Pinned settings** in the sidebar. (8a979878a)
+- Setting messages name the **controlling setting** and the allowed range. (de86e9ef4)
+- **Badges** on objects that have their own settings in the 3D view. (2a53675f0)
+- **Click a toolpath** to inspect it and open its speed setting. (fbcf7521f)
+- **Print result log** linked to the settings used. (ed65d1442)
+
+## Build
+
+- GitHub Actions builds the Windows x64 installer for `qidi-features` and runs the unit tests after it, with
+  OpenVDB. (a9c6105c3, a69c03a63, cd4301da5, 6d169b3f4)
