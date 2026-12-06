@@ -11419,6 +11419,10 @@ void Plater::priv::reset(bool apply_presets_change, bool reload_presets)
     model.cad_recipe.clear();
     model.project_notes.clear();
     dirty_state.set_project_notes_dirty(false);
+    // A new project is no calibration: the calibration functions set their mode after this reset, and otherwise a
+    // primitive added after closing a calibration project would print with the calibration's per-layer changes.
+    background_process.fff_print()->calib_mode() = CalibMode::Calib_None;
+    m_flowrate_calib = false;
     assemble_view->get_canvas3d()->reset_explosion_ratio();
     update();
 
