@@ -9,10 +9,16 @@ same as upstream's.
 
 ## In progress
 
-- **Lower nozzle temperature for bridges and for short layers.** Two filament toggles, each with its own drop.
+Nothing at the moment.
 
 ## 2026-12-06: new features
 
+- **Lower nozzle temperature for bridges and for short layers** (both off by default). Filament > Print
+  temperature: "Lower temperature for bridges" with its drop (10 °C), and "Lower temperature for short layers" with
+  its drop (10 °C) and the layer time below which it applies (15 s). The nozzle target drops with M104 (no waiting)
+  and comes back afterwards; consecutive bridges share one drop. The first layer is never changed, the target never
+  goes below the filament's lowest recommended temperature, both drops together use the larger one, and the wave
+  overhang temperature wins. With both off the G-code is unchanged. Upstream requests #7614 and #10107. (1cd2c090a)
 - **Pause before an object in the middle of a layer** (empty by default). Object settings (Objects list > Add
   settings, or Process > Others > Special mode): "Pause before object at heights", e.g. `5.2; 12` (semicolons;
   a decimal comma is fine). On the first layer at or above each height the printer runs its pause G-code (Klipper
