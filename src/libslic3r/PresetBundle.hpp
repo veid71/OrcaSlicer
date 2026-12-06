@@ -211,6 +211,9 @@ struct PublishedConfig
     PublishedExtruderLayout     print_layout;
 };
 
+// Whether `value`, such as a bundle id, names one folder inside another: not empty, ".", "..", rooted or with a separator.
+bool is_single_path_component(const std::string& value);
+
 // Bundle of Print + Filament + Printer presets.
 class PresetBundle
 {

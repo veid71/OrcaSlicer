@@ -391,6 +391,30 @@ TEST_CASE("A subscribed bundle's scripts are foreign until the user has them", "
     CHECK(bundle.foreign_post_process_scripts(presets).empty());
 }
 
+TEST_CASE("A subscribed bundle is stored only under a folder named by its id", "[Preset][Bundle]")
+{
+    const std::string   id = GENERATE(as<std::string>{}, "bundle-1", "", ".", "..", "../escaped", "a/b", "a\\b");
+    ScopedPresetDataDir data;
+    PresetBundle        bundle;
+    AppConfig           config;
+    BundleMetadata      remote;
+    remote.id      = id;
+    remote.name    = "Bundle";
+    remote.version = "1.0.0";
+    bundle.update_subscribed_presets(config, {}, remote, ForwardCompatibilitySubstitutionRule::Disable);
+
+    const fs::path user_dir   = data.tmp.path() / PRESET_USER_DIR / DEFAULT_USER_FOLDER_NAME;
+    const bool     registered = bundle.bundles.m_bundles.count(id) > 0;
+    if (id == "bundle-1") {
+        CHECK(registered);
+        CHECK(fs::exists(user_dir / PRESET_SUBSCRIBED_DIR / id / PRESET_BUNDLE_METADATA));
+    } else {
+        CHECK_FALSE(registered);
+        CHECK_FALSE(fs::exists(user_dir / PRESET_BUNDLE_METADATA));
+        CHECK_FALSE(fs::exists(user_dir / PRESET_SUBSCRIBED_DIR / PRESET_BUNDLE_METADATA));
+    }
+}
+
 TEST_CASE("A preset whose inherits chain loops back has no base", "[Preset][Bundle][Regression]")
 {
     PresetBundle bundle;

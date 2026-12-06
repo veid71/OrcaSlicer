@@ -8429,11 +8429,16 @@ void GUI_App::start_sync_user_preset(bool with_progress_dlg)
 
                             // Delete the bundle folder and bundle
                             fs::path bundle_folder = fs::path(bundle.path.c_str()).parent_path();
+                            // Only ever the bundle's own folder in _subscribed: its id came from the server.
+                            if (is_single_path_component(bundle.id) && bundle_folder.filename() == fs::path(bundle.id) &&
+                                bundle_folder.parent_path().filename() == PRESET_SUBSCRIBED_DIR &&
+                                is_path_within_root(bundle.id, bundle_folder.parent_path()))
                             {
                                 boost::system::error_code ec;
                                 InstanceLock instance_lock(user_presets_lock_path());
                                 boost::filesystem::remove_all(bundle_folder, ec);
-                            }
+                            } else
+                                BOOST_LOG_TRIVIAL(error) << "sync_bundle: not removing " << bundle_folder.string() << ", it is not the folder of bundle " << bundle.id;
 
                             preset_bundle->bundles.WriteLock();
                             preset_bundle->bundles.m_bundles.erase(bundle.id);

@@ -1564,7 +1564,7 @@ PresetsConfigSubstitutions PresetBundle::load_user_presets(std::string user, For
     return PresetsConfigSubstitutions();
 }
 
-static bool is_single_path_component(const std::string& value)
+bool is_single_path_component(const std::string& value)
 {
     const fs::path path(value);
     return !value.empty() && value != "." && value != ".." && value.find_first_of("/\\") == std::string::npos &&
@@ -2484,7 +2484,8 @@ PresetsConfigSubstitutions PresetBundle::import_presets(std::vector<std::string>
                 metadata.id = to_string(uuid);
                 BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " bundle_id was empty, so generating a UUID: " << metadata.id;
             }
-            if (has_bundle_structure && !is_path_within_root(metadata.id, user_folder / user_id / PRESET_LOCAL_DIR)) {
+            if (has_bundle_structure &&
+                (!is_single_path_component(metadata.id) || !is_path_within_root(metadata.id, user_folder / user_id / PRESET_LOCAL_DIR))) {
                 BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << " bundle id escapes the bundle directory, not importing: " << metadata.id;
                 fclose(zipFile);
                 fs::remove_all(temp_folder, ec);
@@ -2833,6 +2834,12 @@ PresetsConfigSubstitutions PresetBundle::update_subscribed_presets(
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " enter, substitution_rule " << substitution_rule << ", bundle_id: " << remote_metadata.id << ", preset count: " << bundle_presets.size();
 
+    // The server's id names the bundle's folder, which is written to and, on unsubscribing, removed.
+    if (!is_single_path_component(remote_metadata.id)) {
+        BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << " bundle id is not a folder name, not importing: " << remote_metadata.id;
+        return substitutions;
+    }
+
     BundleMetadata merged_metadata;
     auto existing_it = bundles.m_bundles.find(remote_metadata.id);
     if (existing_it != bundles.m_bundles.end()) {
@@ -2926,6 +2933,11 @@ PresetsConfigSubstitutions PresetBundle::update_subscribed_presets(
     }
 
     dir_user_presets_subscribed = subscribed_base;
+
+    if (!is_path_within_root(remote_metadata.id, subscribed_base)) {
+        BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << " bundle folder leaves " << subscribed_base.string() << ", not importing: " << remote_metadata.id;
+        return substitutions;
+    }
 
     // Create bundle directory
     boost::filesystem::path bundle_dir(subscribed_base / remote_metadata.id);
