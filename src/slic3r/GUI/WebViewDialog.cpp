@@ -18,6 +18,7 @@
 #include <wx/panel.h>
 #include <wx/gdicmn.h>
 #include "slic3r/GUI/GUI.hpp"
+#include "slic3r/GUI/GUI_Utils.hpp"
 #include "libslic3r/Utils.hpp"
 #include <wx/log.h>
 #include "libslic3r/Config.hpp"
@@ -942,6 +943,17 @@ void WebViewPanel::update_mode()
     GetSizer()->Layout();
 }
 
+// The Home browser has the full handle_web_request bridge, so it only ever shows the local home page.
+static bool is_file_url(const wxString& url) { return url.Lower().StartsWith("file://"); }
+static bool is_home_page_url(const wxString& url) { return is_file_url(url) && url.Contains("/web/homepage/index.html"); }
+
+// Opens a link the Home page navigated to in the system browser instead of in the Home browser.
+// Deferred: this runs inside a native webview callback, so launching must not re-enter it.
+static void open_home_link_externally(const wxString& url)
+{
+    wxGetApp().CallAfter([url] { open_web_url_in_browser(url); });
+}
+
 /**
     * Callback invoked when there is a request to load a new page (for instance
     * when the user clicks a link)
@@ -950,8 +962,14 @@ void WebViewPanel::OnNavigationRequest(wxWebViewEvent& evt)
 {
     BOOST_LOG_TRIVIAL(trace) << __FUNCTION__ << ": " << WebView::RedactUrl(evt.GetURL()).ToUTF8().data();
     const wxString &url = evt.GetURL();
-    if (url.StartsWith("File://") || url.StartsWith("file://")) {
-        if (!url.Contains("/web/homepage/index.html")) {
+    if (!is_file_url(url) && !url.Lower().StartsWith("about:")) {
+        // A web page would get the Home page's bridge: open it in the system browser instead.
+        evt.Veto();
+        open_home_link_externally(url);
+        return;
+    }
+    if (is_file_url(url)) {
+        if (!is_home_page_url(url)) {
             auto file = wxURL::Unescape(wxURL(url).GetPath());
 #ifdef _WIN32
             if (file.StartsWith('/'))
@@ -1042,10 +1060,9 @@ void WebViewPanel::OnNewWindow(wxWebViewEvent& evt)
     if (wxGetApp().get_mode() == comDevelop)
         wxLogMessage("%s", "New window; url='" + evt.GetURL() + "'" + flag);
 
-    //If we handle new window events then just load them in this window as we
-    //are a single window browser
-    if (m_tools_handle_new_window->IsChecked())
-        m_browser->LoadURL(evt.GetURL());
+    // Never loaded in the Home browser, which has the full handle_web_request bridge.
+    evt.Veto();
+    open_home_link_externally(evt.GetURL());
 
     UpdateState();
 }
@@ -1053,6 +1070,12 @@ void WebViewPanel::OnNewWindow(wxWebViewEvent& evt)
 void WebViewPanel::OnScriptMessage(wxWebViewEvent& evt)
 {
     BOOST_LOG_TRIVIAL(trace) << __FUNCTION__ << ": " << evt.GetString().ToUTF8().data();
+    // Only the local home page may use the bridge, which can open, reveal and forget files.
+    if (!is_home_page_url(m_browser->GetCurrentURL())) {
+        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": ignoring a message from "
+                                   << WebView::RedactUrl(m_browser->GetCurrentURL()).ToUTF8().data();
+        return;
+    }
     // update login status
     if (m_LoginUpdateTimer == nullptr) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " Create Timer";
