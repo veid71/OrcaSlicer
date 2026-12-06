@@ -646,6 +646,18 @@ const float bed3d_ax3s_default_stem_length = 25.0f;
 const float bed3d_ax3s_default_tip_radius = 2.5f * bed3d_ax3s_default_stem_radius;
 const float bed3d_ax3s_default_tip_length = 5.0f;
 
+// The file of the BBL system preset `name` in resources/profiles/BBL/<folder>, such as machine_full. Empty, so the
+// caller keeps the 3MF's own values as for a missing preset, when the name, which a 3MF supplies, leaves that folder.
+static std::string bbl_full_preset_path(const std::string &folder, const std::string &name)
+{
+    const std::string dir = resources_dir() + "/profiles/BBL/" + folder;
+    if (!is_path_within_root(name + ".json", boost::filesystem::path(dir))) {
+        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": preset name leaves " << folder << ", ignoring it: " << name;
+        return {};
+    }
+    return dir + "/" + name + ".json";
+}
+
 static int load_key_values_from_json(const std::string &file, std::map<std::string, std::string>& key_values)
 {
     json j;
@@ -2687,7 +2699,7 @@ int CLI::run(int argc, char **argv)
         else {
             if (new_printer_name.empty() && !current_printer_system_name.empty()) {
                 //use the original printer name in 3mf
-                std::string system_printer_path = resources_dir() + "/profiles/BBL/machine_full/"+current_printer_system_name+".json";
+                std::string system_printer_path = bbl_full_preset_path("machine_full", current_printer_system_name);
                 if (! boost::filesystem::exists(system_printer_path)) {
                     BOOST_LOG_TRIVIAL(warning) << __FUNCTION__<< boost::format(":%1%, can not find system preset file: %2% ")%__LINE__ %system_printer_path;
                     //use original one
@@ -2728,7 +2740,7 @@ int CLI::run(int argc, char **argv)
 
             if (new_process_name.empty() && !current_process_system_name.empty()) {
                 //use the original printer name in 3mf
-                std::string system_process_path = resources_dir() + "/profiles/BBL/process_full/"+current_process_system_name+".json";
+                std::string system_process_path = bbl_full_preset_path("process_full", current_process_system_name);
                 if (! boost::filesystem::exists(system_process_path)) {
                     BOOST_LOG_TRIVIAL(warning) << __FUNCTION__<< boost::format(":%1%, can not find system preset file: %2% ")%__LINE__ %system_process_path;
                     //use original one
@@ -2798,7 +2810,7 @@ int CLI::run(int argc, char **argv)
                 current_index = 0;
                 for (int index = 0; index < current_filaments_system_name.size(); index++)
                 {
-                    std::string system_filament_path = resources_dir() + "/profiles/BBL/filament_full/"+current_filaments_system_name[index]+".json";
+                    std::string system_filament_path = bbl_full_preset_path("filament_full", current_filaments_system_name[index]);
                     current_index++;
                     if (! boost::filesystem::exists(system_filament_path)) {
                         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__<< boost::format(":%1%, can not find system preset file: %2% ")%__LINE__ %system_filament_path;
@@ -2882,7 +2894,7 @@ int CLI::run(int argc, char **argv)
     if (fetch_upward_values) {
         if (!current_printer_system_name.empty()) {
             //use the original printer name in 3mf
-            std::string system_printer_path = resources_dir() + "/profiles/BBL/machine_full/"+current_printer_system_name+".json";
+            std::string system_printer_path = bbl_full_preset_path("machine_full", current_printer_system_name);
             if (! boost::filesystem::exists(system_printer_path)) {
                 BOOST_LOG_TRIVIAL(warning) << __FUNCTION__<< boost::format(":%1%, can not find system preset file: %2% ")%__LINE__ %system_printer_path;
                 //skip
@@ -2906,7 +2918,7 @@ int CLI::run(int argc, char **argv)
     if (fetch_compatible_values) {
         if (!current_process_system_name.empty()) {
             //use the original printer name in 3mf
-            std::string system_process_path = resources_dir() + "/profiles/BBL/process_full/"+current_process_system_name+".json";
+            std::string system_process_path = bbl_full_preset_path("process_full", current_process_system_name);
             if (! boost::filesystem::exists(system_process_path)) {
                 BOOST_LOG_TRIVIAL(warning) << __FUNCTION__<< boost::format(":%1%, can not find system preset file: %2% ")%__LINE__ %system_process_path;
                 //use original one
@@ -8560,7 +8572,10 @@ std::string CLI::output_filepath(const ModelObject &object, unsigned int index, 
         default: assert(false); break;
     };
     // use --outputdir when available
-    file_name = object.name.empty()?object.input_file:object.name;
+    // The name comes from the input file, so reduce it to a plain file name that cannot leave the output directory.
+    file_name = sanitize_file_basename(object.name.empty()?object.input_file:object.name);
+    if (file_name.empty())
+        file_name = "object";
     file_name = "obj_"+std::to_string(index)+"_"+file_name;
     size_t pos = file_name.rfind(ext), ext_pos = file_name.size() - ext.size();
     if ((pos == std::string::npos) || (pos != ext_pos))
