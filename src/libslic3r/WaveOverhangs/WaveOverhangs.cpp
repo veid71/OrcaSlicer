@@ -12,7 +12,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <functional>
 #include <limits>
 #include <unordered_map>
 #include <utility>
@@ -642,17 +641,24 @@ void append_zig_zag_front_levels(ExtrusionPaths               &overhang_region,
             current.polyline.MultiPoint3::append(front3.points.begin(), front3.points.end());
     };
 
-    std::function<void(size_t, size_t, bool)> follow_branch = [&](size_t level_idx, size_t front_idx, bool reverse_front) {
-        used[level_idx][front_idx] = true;
-        Polyline current = front_levels[level_idx][front_idx];
-        if (current.points.size() < 2)
-            return;
-        if (reverse_front)
-            current.reverse();
+    // Follows one branch from a front down through the next levels, one front per
+    // level. Iterative rather than recursive: there is one step per wave front, and
+    // a long overhang at a small line spacing has thousands of them.
+    auto follow_branch = [&](size_t level_idx, size_t front_idx, bool reverse_front) {
+        for (;;) {
+            used[level_idx][front_idx] = true;
+            Polyline current = front_levels[level_idx][front_idx];
+            if (current.points.size() < 2)
+                return;
+            if (reverse_front)
+                current.reverse();
 
-        append_or_start(std::move(current));
+            append_or_start(std::move(current));
 
-        for (size_t next_level = level_idx + 1; next_level < front_levels.size(); ++next_level) {
+            const size_t next_level = level_idx + 1;
+            if (next_level >= front_levels.size())
+                return;
+
             size_t best_idx = size_t(-1);
             bool   reverse_child = false;
             double best_d = max_connector_distance_sq;
@@ -682,10 +688,11 @@ void append_zig_zag_front_levels(ExtrusionPaths               &overhang_region,
             }
 
             if (best_idx == size_t(-1) || best_d > max_connector_distance_sq)
-                break;
+                return;
 
-            follow_branch(next_level, best_idx, reverse_child);
-            return;
+            level_idx     = next_level;
+            front_idx     = best_idx;
+            reverse_front = reverse_child;
         }
     };
 
