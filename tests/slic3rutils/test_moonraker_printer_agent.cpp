@@ -623,14 +623,17 @@ public:
     explicit UploadAgent(const FakePrinter& printer) : MoonrakerPrinterAgent("") { device_info.base_url = printer.base_url(); }
     std::string printed;
     bool        takes_3mf = false;
+    bool        disconnect_before_start = false; // Disconnects between the upload and the print start
 
 protected:
     bool accepts_3mf() const override { return takes_3mf; }
 
-    bool print_uploaded_file(const PrintParams& params, const std::string& filename) override
+    bool print_uploaded_file(const PrintTarget& target, const PrintParams& params, const std::string& filename) override
     {
         printed = filename;
-        return MoonrakerPrinterAgent::print_uploaded_file(params, filename);
+        if (disconnect_before_start)
+            disconnect_printer();
+        return MoonrakerPrinterAgent::print_uploaded_file(target, params, filename);
     }
 };
 
@@ -1228,6 +1231,24 @@ TEST_CASE("The job name reaches the print start as a file name the printer can s
     REQUIRE(agent.start_local_print(params, nullptr, nullptr) == BAMBU_NETWORK_SUCCESS);
     CHECK(printer.upload().find("filename=\"" + file_name + "\"") != std::string::npos);
     CHECK(printer.script() == "SDCARD_PRINT_FILE FILENAME=\"" + file_name + "\"");
+}
+
+TEST_CASE("A print starts on the printer its file was uploaded to after the printer is disconnected", "[MoonrakerPrinterAgent][Upload]")
+{
+    ScopedTemporaryDir dir("moonraker-upload");
+    const boost::filesystem::path gcode = dir.path() / "part.gcode";
+    boost::filesystem::ofstream(gcode, std::ios::binary) << "; plain G-code\n";
+
+    FakePrinter printer(Behavior::AnswersPings);
+    UploadAgent agent(printer);
+    agent.disconnect_before_start = true;
+    PrintParams params{};
+    params.filename     = gcode.string();
+    params.project_name = "Cube";
+
+    REQUIRE(agent.start_local_print(params, nullptr, nullptr) == BAMBU_NETWORK_SUCCESS);
+    CHECK(printer.upload().find("; plain G-code") != std::string::npos);
+    CHECK(printer.script() == "SDCARD_PRINT_FILE FILENAME=\"Cube.gcode\"");
 }
 
 TEST_CASE("A file that is not a 3MF is uploaded as it is, named after the job when there is one", "[MoonrakerPrinterAgent][Upload]")

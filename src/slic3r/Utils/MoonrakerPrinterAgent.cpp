@@ -426,13 +426,14 @@ int MoonrakerPrinterAgent::start_send_gcode_to_sdcard(PrintParams      params,
     if (update_fn)
         update_fn(PrintingStageCreate, 0, _u8L("Preparing..."));
 
+    const PrintTarget target = print_target();
     UploadFile file(params.filename, params, accepts_3mf());
     if (!file.ok()) {
         return BAMBU_NETWORK_ERR_FILE_NOT_EXIST;
     }
 
     // Upload only, don't start print
-    if (!upload_gcode(file.path(), file.upload_name(params.project_name), device_info.base_url, device_info.api_key, update_fn, cancel_fn)) {
+    if (!upload_gcode(file.path(), file.upload_name(params.project_name), target.base_url, target.api_key, update_fn, cancel_fn)) {
         return BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED;
     }
 
@@ -443,6 +444,8 @@ int MoonrakerPrinterAgent::start_send_gcode_to_sdcard(PrintParams      params,
 
 int MoonrakerPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
 {
+    // The print starts on the printer the file was uploaded to, even if the GUI connects another one meanwhile
+    const PrintTarget target = print_target();
     if (update_fn)
         update_fn(PrintingStageCreate, 0, _u8L("Preparing..."));
 
@@ -474,7 +477,7 @@ int MoonrakerPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusF
     // Upload file
     if (update_fn)
         update_fn(PrintingStageUpload, 0, _u8L("Uploading G-code..."));
-    if (!upload_gcode(file.path(), upload_filename, device_info.base_url, device_info.api_key, update_fn, cancel_fn)) {
+    if (!upload_gcode(file.path(), upload_filename, target.base_url, target.api_key, update_fn, cancel_fn)) {
         return BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED;
     }
 
@@ -485,7 +488,7 @@ int MoonrakerPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusF
 
     if (update_fn)
         update_fn(PrintingStageSending, 0, _u8L("Starting print..."));
-    if (!print_uploaded_file(params, upload_filename)) {
+    if (!print_uploaded_file(target, params, upload_filename)) {
         return BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED;
     }
 
@@ -494,10 +497,17 @@ int MoonrakerPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusF
     return BAMBU_NETWORK_SUCCESS;
 }
 
-bool MoonrakerPrinterAgent::print_uploaded_file(const PrintParams& /*params*/, const std::string& filename)
+MoonrakerPrinterAgent::PrintTarget MoonrakerPrinterAgent::print_target()
+{
+    // connect_printer() and disconnect_printer() rewrite device_info on the GUI thread while a print job runs
+    std::lock_guard<std::recursive_mutex> lock(connect_mutex);
+    return {device_info.base_url, device_info.api_key};
+}
+
+bool MoonrakerPrinterAgent::print_uploaded_file(const PrintTarget& target, const PrintParams& /*params*/, const std::string& filename)
 {
     // Start print via gcode script (simpler than JSON-RPC); quoted so spaces and apostrophes stay part of the name
-    return send_gcode_sync(device_info.dev_id, "SDCARD_PRINT_FILE FILENAME=\"" + filename + "\"");
+    return send_gcode_sync(target, "SDCARD_PRINT_FILE FILENAME=\"" + filename + "\"");
 }
 
 bool MoonrakerPrinterAgent::accepts_3mf() const
@@ -1455,7 +1465,7 @@ void MoonrakerPrinterAgent::send_gcode_async(const std::string& dev_id, const st
         .perform();
 }
 
-bool MoonrakerPrinterAgent::send_gcode_sync(const std::string& dev_id, const std::string& gcode) const
+bool MoonrakerPrinterAgent::send_gcode_sync(const PrintTarget& target, const std::string& gcode) const
 {
     nlohmann::json payload;
     payload["script"]       = gcode;
@@ -1465,9 +1475,9 @@ bool MoonrakerPrinterAgent::send_gcode_sync(const std::string& dev_id, const std
     bool        success = false;
     std::string http_error;
 
-    auto http = Http::post(join_url(device_info.base_url, "/printer/gcode/script"));
-    if (!device_info.api_key.empty()) {
-        http.header("X-Api-Key", device_info.api_key);
+    auto http = Http::post(join_url(target.base_url, "/printer/gcode/script"));
+    if (!target.api_key.empty()) {
+        http.header("X-Api-Key", target.api_key);
     }
     http.header("Content-Type", "application/json")
         .set_post_body(payload_str)
