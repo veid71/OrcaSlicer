@@ -1390,6 +1390,11 @@ std::string CoolingBuffer::apply_layer_cooldown(
             if (std::errc::invalid_argument != ret.ec) {
                 if (new_extruder != m_current_extruder) {
                     m_current_extruder = new_extruder;
+                    // Orca: the old tool's role fan scopes end with it (GCode reopens them for the new tool), so a request
+                    // made under the old tool's settings never outlives them.
+                    for (CoolingLine::Type role : {CoolingLine::TYPE_OVERHANG_FAN_START, CoolingLine::TYPE_INTERNAL_BRIDGE_FAN_START,
+                                                   CoolingLine::TYPE_SUPPORT_INTERFACE_FAN_START, CoolingLine::TYPE_IRONING_FAN_START})
+                        fan_speed_change_requests[role] = false;
                     change_extruder_set_fan(true);
                     if (m_belt_band_active)
                         need_set_fan = true;
@@ -1412,9 +1417,8 @@ std::string CoolingBuffer::apply_layer_cooldown(
                 fan_speed_change_requests[CoolingLine::TYPE_OVERHANG_FAN_START] = false;
             }
         } else if (line->type & CoolingLine::TYPE_OVERHANG_FAN_END) {
-            if (overhang_fan_controls[overhang_fan_active_band] && fan_speed_change_requests[CoolingLine::TYPE_OVERHANG_FAN_START]) {
-                fan_speed_change_requests[CoolingLine::TYPE_OVERHANG_FAN_START] = false;
-            }
+            // A request is only made while its control is on; clear it whatever the control is now.
+            fan_speed_change_requests[CoolingLine::TYPE_OVERHANG_FAN_START] = false;
             need_set_fan = true;
         } else if (line->type & CoolingLine::TYPE_INTERNAL_BRIDGE_FAN_START) { // ORCA: Add support for separate internal bridge fan speed control
             if (internal_bridge_fan_control && !fan_speed_change_requests[CoolingLine::TYPE_INTERNAL_BRIDGE_FAN_START]) {
@@ -1422,9 +1426,7 @@ std::string CoolingBuffer::apply_layer_cooldown(
                 fan_speed_change_requests[CoolingLine::TYPE_INTERNAL_BRIDGE_FAN_START] = true;
            }
         } else if (line->type & CoolingLine::TYPE_INTERNAL_BRIDGE_FAN_END) { // ORCA: Add support for separate internal bridge fan speed control
-            if (internal_bridge_fan_control && fan_speed_change_requests[CoolingLine::TYPE_INTERNAL_BRIDGE_FAN_START]) {
-                fan_speed_change_requests[CoolingLine::TYPE_INTERNAL_BRIDGE_FAN_START] = false;
-            }
+            fan_speed_change_requests[CoolingLine::TYPE_INTERNAL_BRIDGE_FAN_START] = false;
             need_set_fan = true;
         } else if (line->type & CoolingLine::TYPE_SUPPORT_INTERFACE_FAN_START) {
             if (supp_interface_fan_control && !fan_speed_change_requests[CoolingLine::TYPE_SUPPORT_INTERFACE_FAN_START]) {
@@ -1432,9 +1434,7 @@ std::string CoolingBuffer::apply_layer_cooldown(
                 need_set_fan = true;
             }
         } else if (line->type & CoolingLine::TYPE_SUPPORT_INTERFACE_FAN_END) {
-            if (supp_interface_fan_control && fan_speed_change_requests[CoolingLine::TYPE_SUPPORT_INTERFACE_FAN_START]) {
-                fan_speed_change_requests[CoolingLine::TYPE_SUPPORT_INTERFACE_FAN_START] = false;
-            }
+            fan_speed_change_requests[CoolingLine::TYPE_SUPPORT_INTERFACE_FAN_START] = false;
             need_set_fan = true;
         } else if (line->type & CoolingLine::TYPE_IRONING_FAN_START) {
             if (ironing_fan_control && !fan_speed_change_requests[CoolingLine::TYPE_IRONING_FAN_START]) {
@@ -1442,9 +1442,7 @@ std::string CoolingBuffer::apply_layer_cooldown(
                 need_set_fan = true;
             }
         } else if (line->type & CoolingLine::TYPE_IRONING_FAN_END) {
-            if (ironing_fan_control && fan_speed_change_requests[CoolingLine::TYPE_IRONING_FAN_START]) {
-                fan_speed_change_requests[CoolingLine::TYPE_IRONING_FAN_START] = false;
-            }
+            fan_speed_change_requests[CoolingLine::TYPE_IRONING_FAN_START] = false;
             need_set_fan = true;
         } else if (line->type & CoolingLine::TYPE_WAVE_OVERHANG_FAN_START) {
             // Orca: wave-overhang fan override. Marker carries main and aux %.

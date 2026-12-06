@@ -1204,6 +1204,7 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         // BBS: should be placed before toolchange parsing
         // Orca: the wave overrides belong to the tool that printed the waves; this path does not go through set_extruder().
         std::string toolchange_retract_str = gcodegen.close_wave_overrides();
+        gcodegen.reset_role_fan_scopes();
         toolchange_retract_str += gcodegen.retract(tcr.is_tool_change && !is_nozzle_change, false, auto_lift_type, true);
         check_add_eol(toolchange_retract_str);
 
@@ -9748,6 +9749,12 @@ std::string GCode::close_wave_temp_override()
     return gcode;
 }
 
+void GCode::reset_role_fan_scopes()
+{
+    m_is_role_based_fan_on.fill(false);
+    m_overhang_fan_marker_band = 0;
+}
+
 std::string GCode::close_wave_overrides()
 {
     std::string gcode;
@@ -11728,6 +11735,7 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
 
         // The wave overrides belong to the tool that printed the waves.
         std::string gcode = this->close_wave_overrides();
+        this->reset_role_fan_scopes();
 
         // Same suppression as the long multi-extruder path: at print-start in IMEX
         // parallel modes the user's mode_gcode + machine_start_gcode is responsible
@@ -11784,6 +11792,7 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
 
     // The wave overrides belong to the tool that printed the waves.
     std::string gcode = this->close_wave_overrides();
+    this->reset_role_fan_scopes();
     // prepend retraction on the current extruder
     gcode += this->retract(true, false);
 
@@ -12089,7 +12098,10 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
         {
             //BBS: gcode writer doesn't know where the extruder is and whether fan speed is changed after inserting tool change gcode
             //Set this flag so that normal lift will be used the first time after tool change.
-            gcode += ";_FORCE_RESUME_FAN_SPEED\n";
+            // Orca: only with the cooling buffer, which consumes it; between the objects of a sequential print it would
+            // reach the G-code file.
+            if (m_enable_cooling_markers)
+                gcode += ";_FORCE_RESUME_FAN_SPEED\n";
             m_writer.set_current_position_clear(false);
             //BBS: check whether custom gcode changes the z position. Update if changed
             double temp_z_after_tool_change;

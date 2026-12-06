@@ -1028,6 +1028,9 @@ protected:
     // Orca: end the wave-overhang fan and nozzle temperature overrides _extrude_piece() leaves open
     // across consecutive wave paths; at a tool change and at the layer end.
     std::string close_wave_overrides();
+    // Orca: forgets the role fan scopes (overhang, internal bridge, support interface, ironing) at a tool change, so the
+    // new tool opens its own; CoolingBuffer drops the old tool's requests at the tool change line.
+    void        reset_role_fan_scopes();
     std::string close_wave_temp_override();
     // Orca: end the bridge temperature drop scope _extrude_piece() leaves open across consecutive bridges.
     std::string close_bridge_temp_drop();
