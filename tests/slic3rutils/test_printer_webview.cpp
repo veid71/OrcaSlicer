@@ -6,23 +6,24 @@
 
 #include <wx/string.h>
 
+#include "slic3r/GUI/GUI_Utils.hpp"
 #include "slic3r/GUI/PrinterWebView.hpp"
 
 using namespace Slic3r::GUI;
 
-TEST_CASE("A printer page may open only http and https URLs in the browser", "[PrinterWebView]")
+TEST_CASE("A web page may open only http and https URLs in the browser", "[PrinterWebView]")
 {
     const std::string url = GENERATE("http://printer.local/", "https://example.com/docs", "HTTPS://EXAMPLE.COM/");
     CAPTURE(url);
-    CHECK(PrinterWebView::is_web_url(wxString::FromUTF8(url)));
+    CHECK(is_web_url(wxString::FromUTF8(url)));
 }
 
-TEST_CASE("A printer page may not open files or other URL handlers", "[PrinterWebView]")
+TEST_CASE("A web page may not open files or other URL handlers", "[PrinterWebView]")
 {
     const std::string url = GENERATE("file:///etc/passwd", "ms-msdt:/id PCWDiagnostic", "javascript:alert(1)", " http://printer.local/",
-                                     "", "//printer.local/");
+                                     "", "//printer.local/", "\\\\server\\share\\setup.exe");
     CAPTURE(url);
-    CHECK_FALSE(PrinterWebView::is_web_url(wxString::FromUTF8(url)));
+    CHECK_FALSE(is_web_url(wxString::FromUTF8(url)));
 }
 
 TEST_CASE("The API key script holds the key and the printer URL as string literals", "[PrinterWebView]")

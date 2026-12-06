@@ -5,6 +5,7 @@
 
 #include "slic3r/GUI/PrinterWebView.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/GUI_Utils.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
 #include <slic3r/GUI/Widgets/WebView.hpp>
 #include <slic3r/GUI/Widgets/WebViewHostDialog.hpp>
@@ -365,19 +366,9 @@ void PrinterWebView::OnLoaded(wxWebViewEvent& evt)
 
 void PrinterWebView::OnNewWindow(wxWebViewEvent& evt)
 {
-  const wxString url = evt.GetURL();
   // The page is the printer's, so it must not open files or other URL handlers on this computer
-  if (is_web_url(url))
-    wxLaunchDefaultBrowser(url);
-  else if (!url.empty())
-    BOOST_LOG_TRIVIAL(warning) << "PrinterWebView: not opening a new window for " << url.ToUTF8().data();
+  open_web_url_in_browser(evt.GetURL());
   evt.Veto();
-}
-
-bool PrinterWebView::is_web_url(const wxString& url)
-{
-  const wxString lower = url.Lower();
-  return lower.StartsWith("http://") || lower.StartsWith("https://");
 }
 
 wxString PrinterWebView::api_key_script(const wxString& printer_url, const wxString& apikey)

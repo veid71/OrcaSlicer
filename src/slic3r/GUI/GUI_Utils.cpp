@@ -239,6 +239,22 @@ void open_ms_store_product_page()
 #endif
 }
 
+bool is_web_url(const wxString& url)
+{
+    const wxString lower = url.Lower();
+    return lower.StartsWith("http://") || lower.StartsWith("https://");
+}
+
+bool open_web_url_in_browser(const wxString& url)
+{
+    if (!is_web_url(url)) {
+        if (!url.empty())
+            BOOST_LOG_TRIVIAL(warning) << "Not opening a URL that is not http or https: " << url.ToUTF8().data();
+        return false;
+    }
+    return wxLaunchDefaultBrowser(url);
+}
+
 namespace {
 
 // True when this unresolved value is worth warning about. printer_agent also stores ids of

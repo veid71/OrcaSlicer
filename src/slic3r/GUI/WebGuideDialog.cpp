@@ -521,8 +521,8 @@ void GuideFrame::OnNewWindow(wxWebViewEvent &evt)
 {
     wxString flag = " (other)";
 
-    wxString NewUrl= evt.GetURL();
-    wxLaunchDefaultBrowser(NewUrl);
+    // The guide pages may open web links in the system browser, but no files or other URL handlers
+    open_web_url_in_browser(evt.GetURL());
     //if (evt.GetNavigationAction() == wxWEBVIEW_NAV_ACTION_USER) { flag = " (user)"; }
     // wxLogMessage("%s", "New window; url='" + evt.GetURL() + "'" + flag);
 

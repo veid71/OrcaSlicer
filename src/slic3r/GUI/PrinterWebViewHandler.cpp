@@ -4,6 +4,7 @@
 #include "I18N.hpp"
 #include "PrinterWebView.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/GUI_Utils.hpp"
 #include "slic3r/GUI/Widgets/WebView.hpp"
 #include "slic3r/Utils/PrintHost.hpp"
 #include "libslic3r/Preset.hpp"
@@ -135,7 +136,7 @@ public:
         if (method == "open" || method == "common_openurl") {
             const std::string url = json_string(params, "url").empty() ? json_string(root, "url") : json_string(params, "url");
             // The page is the printer's, so it must not open files or other URL handlers on this computer
-            if (!PrinterWebView::is_web_url(wxString::FromUTF8(url))) {
+            if (!is_web_url(wxString::FromUTF8(url))) {
                 if (!request_id.empty())
                     send_ipc_message("response", request_id, method, 1, "Only http and https URLs can be opened");
                 return;

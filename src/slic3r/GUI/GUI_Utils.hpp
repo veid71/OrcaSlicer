@@ -91,6 +91,12 @@ bool is_running_in_msix();
 // Opens the Microsoft Store product page for the current package. No-op when not packaged.
 void open_ms_store_product_page();
 
+// True for an http or https URL, the only kind a web page may open in the system browser.
+bool is_web_url(const wxString& url);
+// Opens a URL that a web page asked for in the system browser. Anything but http and https is logged and dropped,
+// since a file:, UNC or other scheme URL would start programs or URL handlers on this computer. Returns whether it was opened.
+bool open_web_url_in_browser(const wxString& url);
+
 // What a save entry point is about to write, for the unresolved-plugin warning below.
 enum class SaveSubject { Preset, Project };
 

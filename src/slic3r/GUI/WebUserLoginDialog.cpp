@@ -6,6 +6,7 @@
 #include <memory>
 #include <boost/log/trivial.hpp>
 #include "slic3r/GUI/GUI.hpp"
+#include "slic3r/GUI/GUI_Utils.hpp"
 #include <exception>
 #include <boost/filesystem/path.hpp>
 #include "libslic3r/Utils.hpp"
@@ -538,7 +539,7 @@ void ZUserLogin::OnScriptMessage(wxWebViewEvent &evt)
                 jump_url = rewrite_loopback_url(jump_url, loopback_port);
                 CallAfter([jump_url] {
                     wxString url = wxString::FromUTF8(jump_url);
-                    wxLaunchDefaultBrowser(url);
+                    open_web_url_in_browser(url);
                     });
             }
         }
@@ -547,7 +548,7 @@ void ZUserLogin::OnScriptMessage(wxWebViewEvent &evt)
                 std::string jump_url = j["data"]["url"].get<std::string>();
                 CallAfter([jump_url] {
                     wxString url = wxString::FromUTF8(jump_url);
-                    wxLaunchDefaultBrowser(url);
+                    open_web_url_in_browser(url);
                     });
             }
             return;
