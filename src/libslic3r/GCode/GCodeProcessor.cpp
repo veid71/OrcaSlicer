@@ -377,7 +377,7 @@ void GCodeProcessor::TimeMachine::CustomGCodeTime::reset()
 {
     needed = false;
     cache = 0.0f;
-    times = std::vector<std::pair<CustomGCode::Type, float>>();
+    times = std::vector<Time>();
 }
 
 void GCodeProcessor::TimeMachine::reset()
@@ -4048,7 +4048,7 @@ void GCodeProcessor::finalize(bool post_process)
         TimeMachine& machine = m_time_processor.machines[i];
         TimeMachine::CustomGCodeTime& gcode_time = machine.gcode_time;
         if (gcode_time.needed && gcode_time.cache != 0.0f)
-            gcode_time.times.push_back({ CustomGCode::ColorChange, gcode_time.cache });
+            gcode_time.times.push_back({ CustomGCode::ColorChange, gcode_time.cache, std::nullopt });
     }
 
     m_used_filaments.process_caches(this);
@@ -4086,16 +4086,19 @@ std::string GCodeProcessor::get_time_dhm(PrintEstimatedStatistics::ETimeMode mod
     return (mode < PrintEstimatedStatistics::ETimeMode::Count) ? short_time(get_time_dhms(float(m_time_processor.machines[static_cast<size_t>(mode)].time))) : std::string("N/A");
 }
 
-std::vector<std::pair<CustomGCode::Type, std::pair<float, float>>> GCodeProcessor::get_custom_gcode_times(PrintEstimatedStatistics::ETimeMode mode, bool include_remaining) const
+std::vector<PrintEstimatedStatistics::CustomGCodeTime> GCodeProcessor::get_custom_gcode_times(PrintEstimatedStatistics::ETimeMode mode, bool include_remaining) const
 {
-    std::vector<std::pair<CustomGCode::Type, std::pair<float, float>>> ret;
+    std::vector<PrintEstimatedStatistics::CustomGCodeTime> ret;
     if (mode < PrintEstimatedStatistics::ETimeMode::Count) {
         const TimeMachine& machine = m_time_processor.machines[static_cast<size_t>(mode)];
         float total_time = 0.0f;
-        for (const auto& [type, time] : machine.gcode_time.times) {
+        for (const TimeMachine::CustomGCodeTime::Time& time : machine.gcode_time.times) {
             float remaining = include_remaining ? machine.time - total_time : 0.0f;
-            ret.push_back({ type, { time, remaining } });
-            total_time += time;
+            std::optional<double> print_z;
+            if (time.item_id.has_value() && *time.item_id < m_result.custom_gcode_per_print_z.size())
+                print_z = m_result.custom_gcode_per_print_z[*time.item_id].print_z;
+            ret.push_back({ time.type, { time.time, remaining }, print_z });
+            total_time += time.time;
         }
     }
     return ret;
@@ -8281,7 +8284,7 @@ void GCodeProcessor::process_custom_gcode_time(CustomGCode::Type code)
         TimeMachine::CustomGCodeTime& gcode_time = machine.gcode_time;
         gcode_time.needed = true;
         if (gcode_time.cache != 0.0f) {
-            gcode_time.times.push_back({ code, gcode_time.cache });
+            gcode_time.times.push_back({ code, gcode_time.cache, m_result.custom_gcode_per_print_z.size() - 1 });
             gcode_time.cache = 0.0f;
         }
     }

@@ -91,11 +91,21 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             Count
         };
 
+        // The print time up to a color change, pause or custom G-code, and after the last one.
+        struct CustomGCodeTime
+        {
+            CustomGCode::Type       type;
+            std::pair<float, float> times; // the time since the previous code, the time remaining
+            // The code's print_z, as GCodeProcessorResult::custom_gcode_per_print_z has it: the Z of the first
+            // extrusion after it. None for the time after the last code.
+            std::optional<double>   print_z;
+        };
+
         struct Mode
         {
             double time;
             float prepare_time;
-            std::vector<std::pair<CustomGCode::Type, std::pair<float, float>>> custom_gcode_times;
+            std::vector<CustomGCodeTime> custom_gcode_times;
 
             void reset() {
                 time = 0.0;
@@ -811,9 +821,17 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
 
             struct CustomGCodeTime
             {
+                struct Time
+                {
+                    CustomGCode::Type type;
+                    float             time;
+                    // The index of the code in GCodeProcessorResult::custom_gcode_per_print_z, none for the time
+                    // after the last code.
+                    std::optional<size_t> item_id;
+                };
                 bool needed;
                 float cache;
-                std::vector<std::pair<CustomGCode::Type, float>> times;
+                std::vector<Time> times;
 
                 void reset();
             };
@@ -1129,7 +1147,9 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         {
             GCodeProcessorResult& m_result;
             std::optional<size_t> m_move_id;
-            std::optional<size_t> m_custom_gcode_per_print_z_id;
+            // Every code since the last extrusion: two on one layer change (a pause and a custom G-code, say) all
+            // take the Z of the extrusion after them, though only the last one's vertex moves there.
+            std::vector<size_t> m_custom_gcode_per_print_z_ids;
 
         public:
             explicit OptionsZCorrector(GCodeProcessorResult& result) : m_result(result) {
@@ -1137,7 +1157,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
 
             void set() {
                 m_move_id = m_result.moves.size() - 1;
-                m_custom_gcode_per_print_z_id = m_result.custom_gcode_per_print_z.size() - 1;
+                m_custom_gcode_per_print_z_ids.push_back(m_result.custom_gcode_per_print_z.size() - 1);
             }
 
             // The time pass inserts actual speed moves in front of the moves of its blocks, and the stored
@@ -1155,7 +1175,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
 
             // Returns the index of the move erased from the list, if any.
             std::optional<size_t> update(float height) {
-                if (!m_move_id.has_value() || !m_custom_gcode_per_print_z_id.has_value())
+                if (!m_move_id.has_value() || m_custom_gcode_per_print_z_ids.empty())
                     return std::nullopt;
 
                 const Vec3f  position = m_result.moves.back().position;
@@ -1165,14 +1185,15 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
                 move.position = position;
                 move.height = height;
                 m_result.moves.erase(m_result.moves.begin() + erased);
-                m_result.custom_gcode_per_print_z[*m_custom_gcode_per_print_z_id].print_z = position.z();
+                for (const size_t id : m_custom_gcode_per_print_z_ids)
+                    m_result.custom_gcode_per_print_z[id].print_z = position.z();
                 reset();
                 return erased;
             }
 
             void reset() {
                 m_move_id.reset();
-                m_custom_gcode_per_print_z_id.reset();
+                m_custom_gcode_per_print_z_ids.clear();
             }
         };
 
@@ -1516,7 +1537,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         double get_time(PrintEstimatedStatistics::ETimeMode mode) const;
         float get_prepare_time(PrintEstimatedStatistics::ETimeMode mode) const;
         std::string get_time_dhm(PrintEstimatedStatistics::ETimeMode mode) const;
-        std::vector<std::pair<CustomGCode::Type, std::pair<float, float>>> get_custom_gcode_times(PrintEstimatedStatistics::ETimeMode mode, bool include_remaining) const;
+        std::vector<PrintEstimatedStatistics::CustomGCodeTime> get_custom_gcode_times(PrintEstimatedStatistics::ETimeMode mode, bool include_remaining) const;
 
         float get_first_layer_time(PrintEstimatedStatistics::ETimeMode mode) const;
 

@@ -6022,7 +6022,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     // partial estimated printing time section
     if (new_view_type == libvgcode::EViewType::ColorPrint) {
         using Times = std::pair<float, float>;
-        using TimesList = std::vector<std::pair<CustomGCode::Type, Times>>;
+        using TimesList = std::vector<PrintEstimatedStatistics::CustomGCodeTime>;
 
         // helper structure containig the data needed to render the time items
         struct PartialTime
@@ -6054,32 +6054,52 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
             }
             int last_extruder_id = 1;
             int color_change_idx = 0;
+
+            // A pause can come from the G-code alone, with no item: an object's pause_before_object_heights. Where
+            // the G-code has more pauses than there are items, a pause takes the item on its layer, and one with no
+            // item is left out; otherwise each takes the next item, in order.
+            const auto is_pause = [](CustomGCode::Type type) { return type == CustomGCode::PausePrint; };
+            const bool match_pauses_by_z =
+                std::count_if(times.begin(), times.end(), [&](const PrintEstimatedStatistics::CustomGCodeTime& t) { return is_pause(t.type); }) >
+                std::count_if(custom_gcode_per_print_z.begin(), custom_gcode_per_print_z.end(), [&](const CustomGCode::Item& item) { return is_pause(item.type); });
+            const std::vector<double> layer_zs = match_pauses_by_z ? get_layers_zs() : std::vector<double>();
+            // The processor's print_z is the Z of the first extrusion after the pause: on the item's layer, above the
+            // layer below it (a spiral vase rises from there).
+            const auto on_item_layer = [&layer_zs](const CustomGCode::Item& item, double z) {
+                constexpr double z_epsilon = 0.002; // the G-code's Z is written with 3 decimals
+                const auto       below     = std::lower_bound(layer_zs.begin(), layer_zs.end(), item.print_z - z_epsilon);
+                const double     below_z   = below == layer_zs.begin() ? -std::numeric_limits<double>::infinity() : *std::prev(below);
+                return z > below_z + z_epsilon && z <= item.print_z + z_epsilon;
+            };
+
             for (const auto& time_rec : times) {
-                switch (time_rec.first)
+                switch (time_rec.type)
                 {
                 case CustomGCode::PausePrint: {
-                    auto it = std::find_if(custom_gcode_per_print_z.begin(), custom_gcode_per_print_z.end(), [time_rec](const CustomGCode::Item& item) { return item.type == time_rec.first; });
+                    auto it = std::find_if(custom_gcode_per_print_z.begin(), custom_gcode_per_print_z.end(), [&](const CustomGCode::Item& item) {
+                        return item.type == time_rec.type && (!match_pauses_by_z || !time_rec.print_z.has_value() || on_item_layer(item, *time_rec.print_z));
+                    });
                     if (it != custom_gcode_per_print_z.end()) {
-                        items.push_back({ PartialTime::EType::Print, it->extruder, last_color[it->extruder - 1], ColorRGBA::BLACK(), time_rec.second });
-                        items.push_back({ PartialTime::EType::Pause, it->extruder, ColorRGBA::BLACK(), ColorRGBA::BLACK(), time_rec.second });
+                        items.push_back({ PartialTime::EType::Print, it->extruder, last_color[it->extruder - 1], ColorRGBA::BLACK(), time_rec.times });
+                        items.push_back({ PartialTime::EType::Pause, it->extruder, ColorRGBA::BLACK(), ColorRGBA::BLACK(), time_rec.times });
                         custom_gcode_per_print_z.erase(it);
                     }
                     break;
                 }
                 case CustomGCode::ColorChange: {
-                    auto it = std::find_if(custom_gcode_per_print_z.begin(), custom_gcode_per_print_z.end(), [time_rec](const CustomGCode::Item& item) { return item.type == time_rec.first; });
+                    auto it = std::find_if(custom_gcode_per_print_z.begin(), custom_gcode_per_print_z.end(), [time_rec](const CustomGCode::Item& item) { return item.type == time_rec.type; });
                     if (it != custom_gcode_per_print_z.end()) {
-                        items.push_back({ PartialTime::EType::Print, it->extruder, last_color[it->extruder - 1], ColorRGBA::BLACK(), time_rec.second, get_used_filament_from_volume(used_filaments[color_change_idx++], it->extruder - 1) });
+                        items.push_back({ PartialTime::EType::Print, it->extruder, last_color[it->extruder - 1], ColorRGBA::BLACK(), time_rec.times, get_used_filament_from_volume(used_filaments[color_change_idx++], it->extruder - 1) });
                         ColorRGBA color;
                         decode_color(it->color, color);
                         color = shown_filament_color(color);
-                        items.push_back({ PartialTime::EType::ColorChange, it->extruder, last_color[it->extruder - 1], color, time_rec.second });
+                        items.push_back({ PartialTime::EType::ColorChange, it->extruder, last_color[it->extruder - 1], color, time_rec.times });
                         last_color[it->extruder - 1] = color;
                         last_extruder_id = it->extruder;
                         custom_gcode_per_print_z.erase(it);
                     }
                     else
-                        items.push_back({ PartialTime::EType::Print, last_extruder_id, last_color[last_extruder_id - 1], ColorRGBA::BLACK(), time_rec.second, get_used_filament_from_volume(used_filaments[color_change_idx++], last_extruder_id - 1) });
+                        items.push_back({ PartialTime::EType::Print, last_extruder_id, last_color[last_extruder_id - 1], ColorRGBA::BLACK(), time_rec.times, get_used_filament_from_volume(used_filaments[color_change_idx++], last_extruder_id - 1) });
 
                     break;
                 }

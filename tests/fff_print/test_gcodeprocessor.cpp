@@ -11,6 +11,7 @@
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Config.hpp"
+#include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
@@ -338,6 +339,43 @@ TEST_CASE("A pause keeps the moves around it in order and on their own layers", 
         }
         previous = &move;
     }
+}
+
+TEST_CASE("Pause times carry the Z of the layer each pause is on", "[GCodeProcessor]")
+{
+    // Three 0.2 mm layers. Layer 2 starts with a pause and a custom G-code before its Z move, as a layer change
+    // writes them; layer 3 pauses after its first wall, lifted 0.4 mm, as an object's mid-layer pause does.
+    std::ostringstream gcode;
+    gcode << "M83\nG90\n";
+    for (int layer = 1; layer <= 3; ++layer) {
+        gcode << "; CHANGE_LAYER\n; LAYER_HEIGHT: 0.2\n";
+        if (layer == 2)
+            gcode << "; PAUSE_PRINTING\nM601\n; CUSTOM_GCODE\nM117 hello\n";
+        gcode << "G1 X10 Y10 F12000\nG1 Z" << 0.2 * layer << "\n";
+        gcode << "; FEATURE: Outer wall\n"
+              << "G1 X50 Y10 E2 F3000\nG1 X50 Y50 E2\nG1 X10 Y50 E2\nG1 X10 Y10 E2\n";
+        if (layer == 3)
+            gcode << "G1 Z" << 0.2 * layer + 0.4 << "\n; PAUSE_PRINTING\nM601\nG1 Z" << 0.2 * layer << "\n"
+                  << "G1 X50 Y10 E2 F3000\n";
+    }
+    GCodeProcessorResult result;
+    process_gcode(gcode.str(), result);
+
+    // Both codes before layer 2's first extrusion take its Z, not the Z they were written at.
+    REQUIRE(result.custom_gcode_per_print_z.size() == 3);
+    CHECK_THAT(result.custom_gcode_per_print_z[0].print_z, Catch::Matchers::WithinAbs(0.4, 1e-4));
+    CHECK_THAT(result.custom_gcode_per_print_z[1].print_z, Catch::Matchers::WithinAbs(0.4, 1e-4));
+    CHECK_THAT(result.custom_gcode_per_print_z[2].print_z, Catch::Matchers::WithinAbs(0.6, 1e-4));
+
+    std::vector<double> pause_zs;
+    for (const auto &time : result.print_statistics.modes[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal)].custom_gcode_times)
+        if (time.type == CustomGCode::PausePrint) {
+            REQUIRE(time.print_z.has_value());
+            pause_zs.push_back(*time.print_z);
+        }
+    REQUIRE(pause_zs.size() == 2);
+    CHECK_THAT(pause_zs[0], Catch::Matchers::WithinAbs(0.4, 1e-4));
+    CHECK_THAT(pause_zs[1], Catch::Matchers::WithinAbs(0.6, 1e-4));
 }
 
 TEST_CASE("Line ends of the exported G-code mark every newline in the file", "[GCodeProcessor]")
