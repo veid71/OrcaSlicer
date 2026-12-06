@@ -11,6 +11,17 @@ same as upstream's.
 
 Nothing at the moment.
 
+## 2026-12-06: bug hunt, round 9 (final confirmation)
+
+Re-checked the last code change and every test added since the hunt began, after the Windows builds ran them.
+
+- The Type2 prime tower fix now applies only after a raised brick-layer wall, so a printer Z offset with mixed
+  sub-layers can't lower a correctly placed tower. (e4fd09fff)
+- Test fixes found by the Windows builds (the slicer code was right in every case): an STL test whose model lost all
+  its triangles, pause tests looking for a marker the G-code processor removes, temperature tests whose hand-written
+  layers had no timing markers, and slice comparisons that differed only in the header's timestamp.
+- Nothing else found: the hunt has converged.
+
 ## 2026-12-06: bug hunt, round 8
 
 Re-checked round 7 (clean) and reviewed the fork's wall and wave features on multi-material prints with a prime tower.
