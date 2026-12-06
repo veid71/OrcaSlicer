@@ -5655,6 +5655,14 @@ std::string GUI_App::handle_web_request(std::string cmd)
 
         boost::optional<std::string> sequence_id = root.get_optional<std::string>("sequence_id");
         boost::optional<std::string> command = root.get_optional<std::string>("command");
+        // The page may only open, reveal or forget the projects it was sent in the recent list,
+        // otherwise it could open any file or folder on this computer.
+        const auto is_recent_project = [this](const std::string& path) {
+            if (mainframe != nullptr && mainframe->is_recent_project(wxString::FromUTF8(path)))
+                return true;
+            BOOST_LOG_TRIVIAL(warning) << "handle_web_request: ignoring a project that is not in the recent list: " << path;
+            return false;
+        };
         if (command.has_value()) {
             std::string command_str = command.value();
             static const std::unordered_set<std::string> stealth_blocked_info_commands = {
@@ -5711,7 +5719,7 @@ std::string GUI_App::handle_web_request(std::string cmd)
                 if (root.get_child_optional("data") != boost::none) {
                     pt::ptree data_node = root.get_child("data");
                     boost::optional<std::string> project_id = data_node.get_optional<std::string>("project_id");
-                    if (project_id.has_value()) {
+                    if (project_id.has_value() && is_recent_project(project_id.value())) {
                         this->request_open_project(project_id.value());
                     }
                 }
@@ -5801,7 +5809,7 @@ std::string GUI_App::handle_web_request(std::string cmd)
                 if (root.get_child_optional("data") != boost::none) {
                     pt::ptree data_node = root.get_child("data");
                     boost::optional<std::string> path = data_node.get_optional<std::string>("path");
-                    if (path.has_value()) {
+                    if (path.has_value() && is_recent_project(path.value())) {
                         this->request_open_project(path.value());
                     }
                 }
@@ -5810,7 +5818,7 @@ std::string GUI_App::handle_web_request(std::string cmd)
                 if (root.get_child_optional("data") != boost::none) {
                     pt::ptree                    data_node = root.get_child("data");
                     boost::optional<std::string> path      = data_node.get_optional<std::string>("path");
-                    if (path.has_value()) {
+                    if (path.has_value() && is_recent_project(path.value())) {
                         this->request_remove_project(path.value());
                     }
                 }
@@ -5822,21 +5830,12 @@ std::string GUI_App::handle_web_request(std::string cmd)
                 if (root.get_child_optional("data") != boost::none) {
                     pt::ptree                    data_node = root.get_child("data");
                     boost::optional<std::string> path      = data_node.get_optional<std::string>("path");
-                    if (path.has_value())
+                    if (path.has_value() && is_recent_project(path.value()))
                     {
                         boost::filesystem::path NowFile(path.value());
 
                         std::string FilePath = NowFile.make_preferred().string();
                         desktop_open_any_folder(FilePath);
-                    }
-                }
-            }
-            else if (command_str.compare("homepage_open_hotspot") == 0) {
-                if (root.get_child_optional("data") != boost::none) {
-                    pt::ptree data_node = root.get_child("data");
-                    boost::optional<std::string> url = data_node.get_optional<std::string>("url");
-                    if (url.has_value()) {
-                        this->request_open_project(url.value());
                     }
                 }
             }
@@ -5870,25 +5869,14 @@ std::string GUI_App::handle_web_request(std::string cmd)
                     pt::ptree                    data_node = root.get_child("data");
                     boost::optional<std::string> path      = data_node.get_optional<std::string>("url");
                     if (path.has_value()) {
-                        wxLaunchDefaultBrowser(path.value());
-                    }
-                }
-            }
-            else if (command_str.compare("homepage_open_ccabin") == 0) {
-                if (root.get_child_optional("data") != boost::none) {
-                    pt::ptree                    data_node = root.get_child("data");
-                    boost::optional<std::string> path      = data_node.get_optional<std::string>("file");
-                    if (path.has_value()) {
-                        std::string Fullpath = resources_dir() + "/web/homepage/model/" + path.value();
-
-                        this->request_open_project(Fullpath);
+                        open_web_url_in_browser(wxString::FromUTF8(path.value()));
                     }
                 }
             }
             else if (command_str.compare("common_openurl") == 0) {
                 boost::optional<std::string> path      = root.get_optional<std::string>("url");
                 if (path.has_value()) {
-                    wxLaunchDefaultBrowser(path.value());
+                    open_web_url_in_browser(wxString::FromUTF8(path.value()));
                 }
             } 
             else if (command_str.compare("homepage_makerlab_get") == 0) {

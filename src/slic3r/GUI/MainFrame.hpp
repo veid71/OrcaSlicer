@@ -516,6 +516,7 @@ public:
     void        get_recent_projects(boost::property_tree::wptree &tree, int images);
     void        open_recent_project(size_t file_id, wxString const & filename);
     void        remove_recent_project(size_t file_id, wxString const &filename);
+    bool        is_recent_project(wxString const &filename);
 
     void        technology_changed();
 

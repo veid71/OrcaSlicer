@@ -4880,6 +4880,11 @@ void MainFrame::open_recent_project(size_t file_id, wxString const & filename)
     }
 }
 
+bool MainFrame::is_recent_project(wxString const &filename)
+{
+    return !filename.IsEmpty() && m_recent_projects.FindFileInHistory(filename) != size_t(-1);
+}
+
 void MainFrame::remove_recent_project(size_t file_id, wxString const &filename)
 {
     if (file_id == size_t(-1)) {
