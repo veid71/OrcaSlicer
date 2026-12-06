@@ -1420,6 +1420,54 @@ struct OverrideGroup
     const ModelConfig*       config;
     std::vector<std::string> keys;
 };
+
+// The keys SettingsFactory::get_bundle() lists for each config, asked for every frame. An entry holds while the
+// config's timestamp (which changes with its content), the filament count and the printer technology stay the
+// same; the configs not asked for during a frame are dropped at its end. A layer range's config has no ObjectID,
+// so configs are told apart by address: a config later made at the address of a deleted one has another timestamp
+// unless it is a copy of the same content.
+class OverrideKeysCache
+{
+public:
+    const std::vector<std::string>& keys(const ModelConfig& config, bool is_object, bool is_layer)
+    {
+        const Key key{&config, is_object, is_layer};
+        const int filaments = wxGetApp().filaments_cnt();
+        const PrinterTechnology technology = wxGetApp().plater()->printer_technology();
+        auto it = m_used.find(key);
+        if (it == m_used.end()) {
+            if (auto node = m_cached.extract(key); !node.empty())
+                it = m_used.insert(std::move(node)).position;
+            else
+                it = m_used.emplace(key, Entry{}).first;
+        }
+        Entry& entry = it->second;
+        if (!entry.valid || entry.timestamp != config.timestamp() || entry.filaments != filaments || entry.technology != technology) {
+            entry = Entry{true, config.timestamp(), filaments, technology, {}};
+            for (const auto& category : SettingsFactory::get_bundle(&config.get(), is_object, is_layer))
+                entry.keys.insert(entry.keys.end(), category.second.begin(), category.second.end());
+        }
+        return entry.keys;
+    }
+    void end_frame()
+    {
+        m_cached = std::move(m_used);
+        m_used.clear();
+    }
+
+private:
+    using Key = std::tuple<const ModelConfig*, bool, bool>;
+    struct Entry
+    {
+        bool                     valid{false};
+        uint64_t                 timestamp{0};
+        int                      filaments{0};
+        PrinterTechnology        technology{ptFFF};
+        std::vector<std::string> keys;
+    };
+    std::map<Key, Entry> m_cached, m_used;
+};
+OverrideKeysCache s_override_keys;
 } // namespace
 static std::vector<OverrideGroup> shown_overrides(const ModelObject& object)
 {
@@ -1428,10 +1476,9 @@ static std::vector<OverrideGroup> shown_overrides(const ModelObject& object)
         if (config.empty())
             return;
         std::vector<std::string> keys;
-        for (const auto& category : SettingsFactory::get_bundle(&config.get(), is_object, is_layer))
-            for (const std::string& key : category.second)
-                if (!(is_layer && key == "layer_height" && config.opt_float(key) == object_layer_height))
-                    keys.push_back(key);
+        for (const std::string& key : s_override_keys.keys(config, is_object, is_layer))
+            if (!(is_layer && key == "layer_height" && config.opt_float(key) == object_layer_height))
+                keys.push_back(key);
         if (!keys.empty())
             groups.push_back({std::move(prefix), &config, std::move(keys)});
     };
@@ -1443,7 +1490,8 @@ static std::vector<OverrideGroup> shown_overrides(const ModelObject& object)
                                         object.config.opt_float("layer_height") :
                                         wxGetApp().preset_bundle->prints.get_edited_preset().config.opt_float("layer_height");
         for (const auto& range : object.layer_config_ranges)
-            add(format(_u8L("Layers %1%-%2% mm"), range.first.first, range.first.second) + ": ", range.second, true, true, layer_height);
+            // Like the Objects list, which shows a layer range's settings as a part's (ObjectList::add_settings_item).
+            add(format(_u8L("Layers %1%-%2% mm"), range.first.first, range.first.second) + ": ", range.second, false, true, layer_height);
     }
     return groups;
 }
@@ -1485,6 +1533,7 @@ void GLCanvas3D::_render_override_badges()
         if (!overrides.empty())
             badges.push_back({obj_idx, inst_idx, volume->transformed_bounding_box(), std::move(overrides)});
     }
+    s_override_keys.end_frame();
     if (badges.empty())
         return;
 
