@@ -845,6 +845,13 @@ TEST_CASE("Bridge and short layer drops take the larger drop", "[Cooling][Temper
     REQUIRE(bridge_moves > 0);
 }
 
+// An extrusion to `xy` as GCode writes it, with the cooling markers. CoolingBuffer times a layer only from its first
+// marked extrusion: a layer without one takes no time and keeps the short layer state of the layer before it.
+static std::string marked_extrusion(const std::string &xy)
+{
+    return "G1 F1800;_EXTRUDE_SET_SPEED\nG1 " + xy + " E1\n;_EXTRUDE_END\n";
+}
+
 // While the wave overhang override holds the nozzle temperature, the drops emit nothing; its restore sets the normal
 // temperature, after which the drop in effect is set again. A short layer drops 10 degrees (210) and a bridge 20 (200).
 TEST_CASE("Wave overhang temperature override wins over the temperature drops", "[Cooling][TemperatureDrop]")
@@ -861,18 +868,13 @@ TEST_CASE("Wave overhang temperature override wins over the temperature drops", 
     gcodegen.apply_print_config(print_config);
     gcodegen.writer().set_extruders({ 0 });
     CoolingBuffer buffer(gcodegen);
-    std::string layer = "G1 X0 Y0 F6000\n"
-                        "G1 X20 Y0 E1 F1800\n"
+    std::string layer = "G1 X0 Y0 F6000\n" + marked_extrusion("X20 Y0") +
                         "M104 S180 ; wave-overhang temp override\n"
-                        ";_BRIDGE_TEMP_DROP_START\n"
-                        "G1 X20 Y20 E1 F1800\n"
+                        ";_BRIDGE_TEMP_DROP_START\n" + marked_extrusion("X20 Y20") +
                         ";_BRIDGE_TEMP_DROP_END\n"
-                        "M104 S220 ; wave-overhang temp restore\n"
-                        "G1 X0 Y20 E1 F1800\n"
-                        ";_BRIDGE_TEMP_DROP_START\n"
-                        "G1 X0 Y0 E1 F1800\n"
-                        ";_BRIDGE_TEMP_DROP_END\n"
-                        "G1 X20 Y0 E1 F1800\n";
+                        "M104 S220 ; wave-overhang temp restore\n" + marked_extrusion("X0 Y20") +
+                        ";_BRIDGE_TEMP_DROP_START\n" + marked_extrusion("X0 Y0") +
+                        ";_BRIDGE_TEMP_DROP_END\n" + marked_extrusion("X20 Y0");
     const std::string gcode = buffer.process_layer(std::move(layer), 3, true);
     std::vector<int> temperatures;
     std::istringstream input(gcode);
@@ -897,12 +899,9 @@ static std::vector<int> nozzle_temperature_commands(const std::string &gcode, co
 // A layer printing a run of bridges, after the given lines.
 static std::string bridge_layer(const std::string &lines_before)
 {
-    return "G1 X0 Y0 F6000\n" + lines_before +
-           "G1 X20 Y0 E1 F1800\n"
-           ";_BRIDGE_TEMP_DROP_START\n"
-           "G1 X20 Y20 E1 F1800\n"
-           ";_BRIDGE_TEMP_DROP_END\n"
-           "G1 X0 Y20 E1 F1800\n";
+    return "G1 X0 Y0 F6000\n" + lines_before + marked_extrusion("X20 Y0") +
+           ";_BRIDGE_TEMP_DROP_START\n" + marked_extrusion("X20 Y20") +
+           ";_BRIDGE_TEMP_DROP_END\n" + marked_extrusion("X0 Y20");
 }
 
 // A temperature set in a layer, such as a temperature tower step or a custom G-code, is what the bridge drop lowers
