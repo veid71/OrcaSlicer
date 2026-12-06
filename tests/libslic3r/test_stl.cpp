@@ -1,12 +1,12 @@
 #include <catch2/catch_all.hpp>
 #include <algorithm>
-#include <array>
 #include "libslic3r/TriangleMesh.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <ios>
 #include <limits>
+#include <sstream>
 #include <string>
 #include <tuple>
 #include "libslic3r/Point.hpp"
@@ -115,19 +115,30 @@ TEST_CASE("An ASCII STL skips the facets of a vertex that is not finite or out o
     const bool        valid      = std::get<1>(row);
     INFO("vertex x = " << coordinate);
 
-    // A tetrahedron whose first vertex has the coordinate under test as x.
-    const std::string v0 = coordinate + " 0 0", v1 = "10 0 0", v2 = "0 10 0", v3 = "0 0 10";
-    const std::array<std::array<std::string, 3>, 4> facets{{ { v0, v2, v1 }, { v0, v1, v3 }, { v0, v3, v2 }, { v1, v2, v3 } }};
-    std::string stl = "solid t\n";
-    for (const std::array<std::string, 3> &facet : facets)
-        stl += "facet normal 0 0 0\nouter loop\nvertex " + facet[0] + "\nvertex " + facet[1] + "\nvertex " + facet[2] +
-               "\nendloop\nendfacet\n";
-    stl += "endsolid t\n";
+    // A 10 mm cube whose last facet has the coordinate under test as the x of its first vertex. ASCII STL writes the
+    // vertices per facet, so only that facet changes; the other facets keep the mesh connected, so it still loads.
+    const indexed_triangle_set cube = its_make_cube(10., 10., 10.);
+    std::ostringstream         stl;
+    stl << "solid t\n";
+    for (size_t f = 0; f < cube.indices.size(); ++f) {
+        stl << "facet normal 0 0 0\nouter loop\n";
+        for (int i = 0; i < 3; ++i) {
+            const stl_vertex &v = cube.vertices[cube.indices[f][i]];
+            stl << "vertex ";
+            if (f + 1 == cube.indices.size() && i == 0)
+                stl << coordinate;
+            else
+                stl << v.x();
+            stl << " " << v.y() << " " << v.z() << "\n";
+        }
+        stl << "endloop\nendfacet\n";
+    }
+    stl << "endsolid t\n";
 
     ScopedTemporaryFile file(".stl");
-    boost::nowide::ofstream(file.string(), std::ios::binary) << stl;
+    boost::nowide::ofstream(file.string(), std::ios::binary) << stl.str();
     Model model;
-    // The facet without that vertex still loads.
+    // The facets without that vertex still load.
     REQUIRE(load_stl(file.string().c_str(), &model));
     CHECK(vertices_in_range(model));
     // Only a valid vertex is kept.
