@@ -110,7 +110,9 @@ bool is_two_lines_interaction(gp_Pnt pL1, gp_Pnt pL2, gp_Pnt pR1, gp_Pnt pR2) {
     return (cross_1.dot(cross_2) < 0) && (cross_3.dot(cross_4) < 0);
 }
 
-bool is_profile_self_interaction(std::vector<std::pair<gp_Pnt, gp_Pnt>> profile_line_points)
+constexpr size_t MAX_SELF_INTERSECTION_CHECK_SEGMENTS = 4096;
+
+bool is_profile_self_interaction(const std::vector<std::pair<gp_Pnt, gp_Pnt>> &profile_line_points)
 { 
     for (int i = 0; i < profile_line_points.size(); ++i) {
         for (int j = i + 2; j < profile_line_points.size(); ++j)
@@ -215,7 +217,9 @@ bool get_svg_profile(const char *path, std::vector<Element_Info> &element_infos,
             if (shape->fill.gradient != nullptr)
                 profile_line_points.back().second = profile_line_points[0].first;
             
-            if (is_profile_self_interaction(profile_line_points))
+            // The check compares every pair of segments and only logs, so a path with many segments,
+            // which a crafted file can have by the million, skips it rather than stall the import.
+            if (profile_line_points.size() <= MAX_SELF_INTERSECTION_CHECK_SEGMENTS && is_profile_self_interaction(profile_line_points))
                 BOOST_LOG_TRIVIAL(warning) << "the profile is self interaction.";
 
             path_line_points.push_back(profile_line_points);
