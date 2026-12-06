@@ -77,7 +77,9 @@ void edit_project_notes()
     if (!dlg.changed())
         return;
     plater->model().project_notes = dlg.notes();
-    plater->set_plater_dirty(true);
+    plater->set_project_notes_dirty(true);
+    // Let the crash recovery backup keep the edit.
+    plater->model().set_need_backup();
 }
 
 void show_project_notes_notification(const std::string &notes)

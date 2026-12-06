@@ -20,7 +20,10 @@ public:
     void reset_initial_presets();
 
     void set_plater_dirty(bool is_dirty);
-    bool is_dirty() const { return m_plater_dirty || m_project_config_dirty || m_presets_dirty; }
+    // The project notes are not on the undo stack, so their edits stay dirty until the project is saved, loaded or
+    // closed, whatever the undo stack says.
+    void set_project_notes_dirty(bool is_dirty);
+    bool is_dirty() const { return m_plater_dirty || m_project_config_dirty || m_presets_dirty || m_project_notes_dirty; }
     bool is_presets_dirty() const { return m_presets_dirty; }
 
     // RAII guard coalescing dirty-state updates: while any guard is alive, ProjectDirtyChanged
@@ -52,6 +55,8 @@ private:
     bool                                        m_presets_dirty { false };
     // Is the project config dirty?
     bool                                        m_project_config_dirty { false };
+    // Were the project notes edited?
+    bool                                        m_project_notes_dirty { false };
     // NotificationSuppressor nesting depth and the dirty state observed when the outermost guard began.
     int                                          m_suppress_depth { 0 };
     bool                                         m_suppress_entry_dirty { false };

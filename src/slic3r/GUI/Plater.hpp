@@ -420,6 +420,7 @@ public:
     bool is_project_dirty() const;
     bool is_presets_dirty() const;
     void set_plater_dirty(bool is_dirty);
+    void set_project_notes_dirty(bool is_dirty);
     void update_project_dirty_from_presets();
     void normalize_bed_types(bool printer_setting_changed);
     int  save_project_if_dirty(const wxString& reason);

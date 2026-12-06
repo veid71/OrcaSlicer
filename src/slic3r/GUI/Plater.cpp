@@ -7525,6 +7525,7 @@ struct Plater::priv
     void set_need_update(bool need_update) { m_need_update = need_update; }
 
     void set_plater_dirty(bool is_dirty) { dirty_state.set_plater_dirty(is_dirty); }
+    void set_project_notes_dirty(bool is_dirty) { dirty_state.set_project_notes_dirty(is_dirty); }
     bool is_project_dirty() const { return dirty_state.is_dirty(); }
     bool is_presets_dirty() const { return dirty_state.is_presets_dirty(); }
     void update_project_dirty_from_presets()
@@ -11414,6 +11415,7 @@ void Plater::priv::reset(bool apply_presets_change, bool reload_presets)
     // otherwise be written into every project saved for the rest of the session.
     model.cad_recipe.clear();
     model.project_notes.clear();
+    dirty_state.set_project_notes_dirty(false);
     assemble_view->get_canvas3d()->reset_explosion_ratio();
     update();
 
@@ -16403,6 +16405,7 @@ bool Plater::Show(bool show)
 bool Plater::is_project_dirty() const { return p->is_project_dirty(); }
 bool Plater::is_presets_dirty() const { return p->is_presets_dirty(); }
 void Plater::set_plater_dirty(bool is_dirty) { p->set_plater_dirty(is_dirty); }
+void Plater::set_project_notes_dirty(bool is_dirty) { p->set_project_notes_dirty(is_dirty); }
 void Plater::update_project_dirty_from_presets() { p->update_project_dirty_from_presets(); }
 int  Plater::save_project_if_dirty(const wxString& reason) { return p->save_project_if_dirty(reason); }
 void Plater::reset_project_dirty_after_save() { p->reset_project_dirty_after_save(); }

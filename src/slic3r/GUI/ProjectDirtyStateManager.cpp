@@ -36,6 +36,15 @@ void ProjectDirtyStateManager::set_plater_dirty(bool is_dirty)
     notify_dirty_change(was_dirty, "plater");
 }
 
+void ProjectDirtyStateManager::set_project_notes_dirty(bool is_dirty)
+{
+    const bool was_dirty = this->is_dirty();
+    m_project_notes_dirty = is_dirty;
+    notify_dirty_change(was_dirty, "project_notes");
+    if (wxGetApp().initialized())
+        wxGetApp().mainframe->update_title();
+}
+
 void ProjectDirtyStateManager::update_from_presets()
 {
     const bool was_dirty = is_dirty();
@@ -71,6 +80,7 @@ void ProjectDirtyStateManager::reset_after_save()
     m_plater_dirty  = false;
     m_presets_dirty = false;
     m_project_config_dirty = false;
+    m_project_notes_dirty = false;
     notify_dirty_change(was_dirty, "save");
     wxGetApp().mainframe->update_title();
 }
