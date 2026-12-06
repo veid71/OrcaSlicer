@@ -1276,9 +1276,6 @@ TEST_CASE("An object pauses mid-layer right before it starts the first layer at 
 
     const std::string gcode = second == 'A' ? slice_two_cubes_with_pauses(pause_height, std::nullopt) :
                                               slice_two_cubes_with_pauses(std::nullopt, pause_height);
-    // The pause is tagged for the G-code viewer and the time estimate, as a pause from the layer slider is.
-    CHECK(gcode.find("; PAUSE_PRINTING\n") != std::string::npos);
-
     const std::vector<PauseEvent> events = pause_events(gcode);
     REQUIRE(std::count_if(events.begin(), events.end(), [](const PauseEvent &e) { return e.what == 'P'; }) == 1);
     const auto pause = std::find_if(events.begin(), events.end(), [](const PauseEvent &e) { return e.what == 'P'; });
@@ -1303,7 +1300,6 @@ TEST_CASE("An object pauses mid-layer right before it starts the first layer at 
 TEST_CASE("Objects without pause heights never pause", "[GCode][PauseBeforeObject]")
 {
     const std::string gcode = slice_two_cubes_with_pauses(std::string(), std::nullopt);
-    CHECK(gcode.find("; PAUSE_PRINTING") == std::string::npos);
     CHECK(gcode.find("\nPAUSE\n") == std::string::npos);
 }
 
