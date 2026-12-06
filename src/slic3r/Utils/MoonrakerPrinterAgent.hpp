@@ -140,6 +140,15 @@ protected:
     virtual bool print_uploaded_file(const PrintParams& params, const std::string& filename);
     // Whether the printer prints a .gcode.3mf bundle as is (its use_3mf option)
     virtual bool accepts_3mf() const;
+    struct WsEndpoint
+    {
+        std::string host; // Without the brackets of an IPv6 address
+        std::string port;
+        std::string target;
+        bool        secure = false;
+    };
+    // Splits a base URL such as http://host:port, https://host or http://[fd00::5]:7125 into the status stream's endpoint
+    static bool parse_ws_endpoint(const std::string& base_url, WsEndpoint& endpoint);
     void start_status_stream(const std::string& dev_id, const std::string& base_url, const std::string& api_key);
     void stop_status_stream();
 

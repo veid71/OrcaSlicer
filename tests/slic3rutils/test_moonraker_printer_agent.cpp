@@ -152,6 +152,13 @@ public:
     using MoonrakerPrinterAgent::MoonrakerDeviceInfo;
 };
 
+class EndpointAgent : public MoonrakerPrinterAgent
+{
+public:
+    using MoonrakerPrinterAgent::parse_ws_endpoint;
+    using MoonrakerPrinterAgent::WsEndpoint;
+};
+
 class StreamAgent : public ConnectAgent
 {
 public:
@@ -776,6 +783,36 @@ TEST_CASE("Binding the connected address does not reuse cached metadata", "[Moon
     CHECK(agent.device_info.dev_name == "Qidi Q2");
     CHECK(agent.device_info.model_id == "qidi_q2");
     CHECK(agent.device_info.version == "01.02.03");
+}
+
+TEST_CASE("The status stream connects to the host and port of the printer's base URL", "[MoonrakerPrinterAgent][StatusStream]")
+{
+    const auto [base_url, host, port, secure] = GENERATE(table<std::string, std::string, std::string, bool>({
+        {"http://192.168.1.23:7125", "192.168.1.23", "7125", false},
+        {"http://192.168.1.23", "192.168.1.23", "80", false},
+        {"https://qidi-xmax3.local/", "qidi-xmax3.local", "443", true},
+        {"http://qidi-xmax3.local:7125/", "qidi-xmax3.local", "7125", false},
+        {"http://[fd00::5]:7125", "fd00::5", "7125", false},
+        {"https://[fd00::5]", "fd00::5", "443", true},
+        {"http://[fd00::5]/", "fd00::5", "80", false},
+    }));
+    CAPTURE(base_url);
+
+    EndpointAgent::WsEndpoint endpoint;
+    REQUIRE(EndpointAgent::parse_ws_endpoint(base_url, endpoint));
+    CHECK(endpoint.host == host);
+    CHECK(endpoint.port == port);
+    CHECK(endpoint.secure == secure);
+    CHECK(endpoint.target == "/websocket");
+}
+
+TEST_CASE("A base URL with a malformed IPv6 address has no status stream endpoint", "[MoonrakerPrinterAgent][StatusStream]")
+{
+    const std::string base_url = GENERATE(std::string("http://[fd00::5:7125"), std::string("http://[fd00::5]7125"), std::string(""));
+    CAPTURE(base_url);
+
+    EndpointAgent::WsEndpoint endpoint;
+    CHECK_FALSE(EndpointAgent::parse_ws_endpoint(base_url, endpoint));
 }
 
 TEST_CASE("Stopping the status stream gives a silent printer no more than its timeouts", "[MoonrakerPrinterAgent][StatusStream]")

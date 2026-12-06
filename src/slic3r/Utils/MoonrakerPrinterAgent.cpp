@@ -92,47 +92,6 @@ namespace net       = boost::asio;
 namespace ssl       = net::ssl;
 using tcp           = net::ip::tcp;
 
-struct WsEndpoint
-{
-    std::string host;
-    std::string port;
-    std::string target;
-    bool        secure = false;
-};
-
-bool parse_ws_endpoint(const std::string& base_url, WsEndpoint& endpoint)
-{
-    if (base_url.empty()) {
-        return false;
-    }
-
-    std::string url = base_url;
-    if (boost::istarts_with(url, "https://")) {
-        endpoint.secure = true;
-        url             = url.substr(8);
-    } else if (boost::istarts_with(url, "http://")) {
-        url = url.substr(7);
-    }
-
-    auto slash = url.find('/');
-    if (slash != std::string::npos) {
-        url = url.substr(0, slash);
-    }
-    if (url.empty()) {
-        return false;
-    }
-
-    endpoint.host = url;
-    endpoint.port = endpoint.secure ? "443" : "80";
-    if (auto colon = url.rfind(':'); colon != std::string::npos && url.find(']') == std::string::npos) {
-        endpoint.host = url.substr(0, colon);
-        endpoint.port = url.substr(colon + 1);
-    }
-
-    endpoint.target = "/websocket";
-    return !endpoint.host.empty() && !endpoint.port.empty();
-}
-
 std::string map_moonraker_state(std::string state)
 {
     boost::algorithm::to_lower(state);
@@ -1748,6 +1707,53 @@ void MoonrakerPrinterAgent::join_stopped_status_stream()
     }
 }
 
+bool MoonrakerPrinterAgent::parse_ws_endpoint(const std::string& base_url, WsEndpoint& endpoint)
+{
+    if (base_url.empty()) {
+        return false;
+    }
+
+    std::string url = base_url;
+    endpoint.secure = false;
+    if (boost::istarts_with(url, "https://")) {
+        endpoint.secure = true;
+        url             = url.substr(8);
+    } else if (boost::istarts_with(url, "http://")) {
+        url = url.substr(7);
+    }
+
+    auto slash = url.find('/');
+    if (slash != std::string::npos) {
+        url = url.substr(0, slash);
+    }
+    if (url.empty()) {
+        return false;
+    }
+
+    endpoint.host = url;
+    endpoint.port = endpoint.secure ? "443" : "80";
+    if (url.front() == '[') {
+        // An IPv6 literal, [address] or [address]:port
+        const auto close = url.find(']');
+        if (close == std::string::npos) {
+            return false;
+        }
+        endpoint.host = url.substr(1, close - 1);
+        if (close + 1 < url.size()) {
+            if (url[close + 1] != ':') {
+                return false;
+            }
+            endpoint.port = url.substr(close + 2);
+        }
+    } else if (auto colon = url.rfind(':'); colon != std::string::npos) {
+        endpoint.host = url.substr(0, colon);
+        endpoint.port = url.substr(colon + 1);
+    }
+
+    endpoint.target = "/websocket";
+    return !endpoint.host.empty() && !endpoint.port.empty();
+}
+
 void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, std::string base_url, std::string api_key, StatusStreamTimings timings)
 {
     WsEndpoint endpoint;
@@ -1870,7 +1876,8 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, std::string ba
                 }
             }));
 
-            std::string host_header = endpoint.host;
+            // An IPv6 address keeps its brackets in the Host header
+            std::string host_header = endpoint.host.find(':') != std::string::npos ? "[" + endpoint.host + "]" : endpoint.host;
             if (!endpoint.port.empty() && endpoint.port != (secure ? "443" : "80")) {
                 host_header += ":" + endpoint.port;
             }
