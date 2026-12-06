@@ -1410,14 +1410,6 @@ void PrintObject::clear_support_layers()
     this->clear_belt_brim();
 }
 
-// Belt brim ------------------------------------------------------------------
-//
-// The tilt test is answered from the print CONFIG, not from SlicingParameters:
-// invalidating posSupportMaterial clears m_slicing_params.valid, and this is
-// queried from Print::process() dispatch, Brim.cpp and the G-code emitter, where
-// a stale zero shear factor would silently drop the brim.  BeltBrim.cpp itself
-// reads the real belt floor through BeltFloorContext, where the parameters are
-// guaranteed current.
 bool PrintObject::parse_pause_heights(const std::string &text, std::vector<double> &heights)
 {
     // Heights are separated by semicolons, so that a decimal comma ("5,2") is read as a decimal point
@@ -1446,6 +1438,14 @@ bool PrintObject::parse_pause_heights(const std::string &text, std::vector<doubl
     return true;
 }
 
+// Belt brim ------------------------------------------------------------------
+//
+// The tilt test is answered from the print CONFIG, not from SlicingParameters:
+// invalidating posSupportMaterial clears m_slicing_params.valid, and this is
+// queried from Print::process() dispatch, Brim.cpp and the G-code emitter, where
+// a stale zero shear factor would silently drop the brim.  BeltBrim.cpp itself
+// reads the real belt floor through BeltFloorContext, where the parameters are
+// guaranteed current.
 bool PrintObject::has_belt_brim() const
 {
     if (! m_print->has_tilted_belt())
