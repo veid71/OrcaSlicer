@@ -348,7 +348,7 @@ UpdateVersionDialog::UpdateVersionDialog(wxWindow *parent)
             m_vebview_release_note->SetPage(wxString::FromUTF8(html_source), "");
         } else if (count >= 3) {
             // Launch the default browser for links clicked by the user
-            wxLaunchDefaultBrowser(event.GetURL());
+            open_web_url_in_browser(event.GetURL());
             event.Veto();
         }
     });

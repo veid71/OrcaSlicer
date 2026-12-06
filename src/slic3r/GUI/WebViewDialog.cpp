@@ -386,7 +386,7 @@ static void open_cloud_url_externally(const wxString& url)
     if (url.empty())
         return;
     BOOST_LOG_TRIVIAL(info) << "cloud pane: opening externally " << WebView::RedactUrl(url).ToUTF8().data();
-    wxGetApp().CallAfter([url] { wxLaunchDefaultBrowser(url); });
+    wxGetApp().CallAfter([url] { open_web_url_in_browser(url); });
 }
 
 // Consumed on the cloud view so it never reaches the homepage handlers. {web} pages stay in the
@@ -849,7 +849,7 @@ void WebViewPanel::OpenModelDetail(std::string id, NetworkAgent *agent)
             url += "?from=orcaslicer";
         }
         
-        wxLaunchDefaultBrowser(url); 
+        open_web_url_in_browser(url);
     }
 }
 

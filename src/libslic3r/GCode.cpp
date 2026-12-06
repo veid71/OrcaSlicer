@@ -3748,12 +3748,13 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
             const PrintConfig &config = print.config();
             if (config.gcode_flavor.value == gcfKlipper) {
                 // With default_jerk set, each feature's own jerk, where set, is sent as the square corner velocity:
-                // plan with the lowest of them, the corners that hold the least speed.
+                // plan with the lowest of them, the corners that hold the least speed. The first layer's jerk is left
+                // out, as it would slow every layer for the sake of one; the writer ignores jerks below 0.01.
                 double jerk = front(m_config.default_jerk);
-                if (jerk > 0.)
+                if (jerk >= 0.01)
                     for (const ConfigOptionFloatsNullable *feature : {&m_config.outer_wall_jerk, &m_config.inner_wall_jerk, &m_config.infill_jerk,
-                                                                      &m_config.top_surface_jerk, &m_config.initial_layer_jerk})
-                        if (const double v = front(*feature); v > 0.)
+                                                                      &m_config.top_surface_jerk})
+                        if (const double v = front(*feature); v >= 0.01)
                             jerk = std::min(jerk, v);
                 avoider.square_corner_velocity = MotorResonanceAvoider::klipper_square_corner_velocity(
                     jerk, front(config.machine_max_jerk_x), front(config.machine_max_jerk_y));

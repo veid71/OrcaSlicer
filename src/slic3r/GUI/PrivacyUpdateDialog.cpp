@@ -150,7 +150,7 @@ void PrivacyUpdateDialog::OnNavigating(wxWebViewEvent& event)
     wxString jump_url = event.GetURL();
     if (jump_url != m_host_url) {
         event.Veto();
-        wxLaunchDefaultBrowser(jump_url);
+        open_web_url_in_browser(jump_url);
     }
     else {
         event.Skip();
