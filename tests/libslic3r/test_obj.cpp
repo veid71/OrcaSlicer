@@ -4,6 +4,8 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_message.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Color.hpp"
 #include "libslic3r/TriangleMesh.hpp"
@@ -11,6 +13,7 @@
 
 #include <boost/nowide/fstream.hpp>
 #include <string>
+#include <tuple>
 #include "libslic3r/Point.hpp"
 #include <cstddef>
 
@@ -205,4 +208,25 @@ TEST_CASE("Numbers with a decimal point load when the process locale uses a deci
     REQUIRE(loaded.info.uvs.size() == 4);
     CHECK_THAT(loaded.info.uvs.front()[0].x(), WithinAbs(0.25, 1e-6));
     CHECK_THAT(loaded.info.uvs.front()[0].y(), WithinAbs(0.5, 1e-6));
+}
+
+TEST_CASE("An OBJ loads only if its vertex coordinates are finite and in range", "[OBJ][Regression]")
+{
+    // 1e300 is past the float range and becomes inf; 1e30 is a finite float whose scaled
+    // coordinate would overflow coord_t. 1e5 mm is large, but a valid coordinate.
+    const auto        row        = GENERATE(table<std::string, bool>({
+        { "inf", false }, { "1e300", false }, { "1e30", false }, { "-1e30", false }, { "1e5", true } }));
+    const std::string coordinate = std::get<0>(row);
+    const bool        valid      = std::get<1>(row);
+    INFO("vertex x = " << coordinate);
+
+    ScopedTemporaryFile obj(".obj");
+    {
+        boost::nowide::ofstream out(obj.string());
+        out << "v " << coordinate << " 0 0\nv 10 0 0\nv 0 10 0\nv 0 0 10\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n";
+    }
+    TriangleMesh mesh;
+    ObjInfo      info;
+    std::string  message;
+    CHECK(load_obj(obj.string().c_str(), &mesh, info, message) == valid);
 }

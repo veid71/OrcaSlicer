@@ -238,6 +238,7 @@ set(lisbslic3r_sources
     Format/AssimpImport.hpp
     Format/AssimpImport.cpp
     Format/ResourcePathUtils.hpp
+    Format/VertexCheck.hpp
     Format/objparser.cpp
     Format/objparser.hpp
     Format/SL1.cpp

@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <ios>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace Slic3r;
@@ -89,6 +90,25 @@ TEST_CASE("An AMF object metadata element with no type attribute is rejected", "
         Model model;
         CHECK_FALSE(load(tmp.string(), model));
     }
+}
+
+TEST_CASE("An AMF loads only if its vertex coordinates are finite and in range", "[AMF][Regression]")
+{
+    // 1e30 is a finite float whose scaled coordinate would overflow coord_t. 1e5 mm is large, but valid.
+    const auto        row        = GENERATE(table<std::string, bool>({
+        { "nan", false }, { "inf", false }, { "1e30", false }, { "-1e30", false }, { "1e5", true } }));
+    const std::string coordinate = std::get<0>(row);
+    const bool        valid      = std::get<1>(row);
+    INFO("vertex x = " << coordinate);
+
+    std::string       xml   = amf_with_object_metadata("<metadata type=\"name\">tetra</metadata>");
+    const std::string first = "<x>0</x>";
+    xml.replace(xml.find(first), first.size(), "<x>" + coordinate + "</x>");
+    ScopedTemporaryFile tmp(".amf");
+    write_file(tmp.string(), xml);
+
+    Model model;
+    CHECK(load(tmp.string(), model) == valid);
 }
 
 namespace {

@@ -23,6 +23,7 @@
 
 #include "AMF.hpp"
 #include "ProjectStrategy.hpp"
+#include "VertexCheck.hpp"
 
 #include <boost/property_tree/ptree.hpp>
 #include <boost/property_tree/xml_parser.hpp>
@@ -639,6 +640,11 @@ void AMFParserContext::endElement(const char * /* name */)
         assert(m_object);
         // Parse the vertex data
         m_object_vertices.emplace_back(float(atof(m_value[0].c_str())), float(atof(m_value[1].c_str())), float(atof(m_value[2].c_str())));
+        // The caller scales an inch file to mm after loading, so the range is checked in mm.
+        if (const char *reason = invalid_vertex_reason(m_object_vertices.back() * (m_use_inches ? 25.4f : 1.f)); reason != nullptr) {
+            this->stop(reason);
+            return;
+        }
         m_value[0].clear();
         m_value[1].clear();
         m_value[2].clear();

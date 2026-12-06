@@ -1,12 +1,19 @@
 #include <catch2/catch_all.hpp>
 #include <algorithm>
+#include <array>
 #include "libslic3r/TriangleMesh.hpp"
+#include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <ios>
+#include <limits>
 #include <string>
+#include <tuple>
 #include "libslic3r/Point.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_message.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Format/STL.hpp"
 #include "test_utils.hpp"
@@ -85,4 +92,57 @@ TEST_CASE("A binary STL whose facet bytes never exceed 127 is read as binary", "
     Model model;
     REQUIRE(load_stl(file.string().c_str(), &model));
     REQUIRE(is_approx(model.objects.front()->volumes.front()->mesh().size(), Vec3d(10, 10, 10)));
+}
+
+TEST_CASE("An ASCII STL loads only if its vertex coordinates are finite and in range", "[STL][Regression]")
+{
+    // 1e40 is past the float range and parses as inf; 1e30 is a finite float whose scaled
+    // coordinate would overflow coord_t. 1e5 mm is large, but a valid coordinate.
+    const auto        row        = GENERATE(table<std::string, bool>({
+        { "inf", false }, { "-1e40", false }, { "1e30", false }, { "-1e30", false }, { "1e5", true } }));
+    const std::string coordinate = std::get<0>(row);
+    const bool        valid      = std::get<1>(row);
+    INFO("vertex x = " << coordinate);
+
+    // A tetrahedron whose first vertex has the coordinate under test as x.
+    const std::string v0 = coordinate + " 0 0", v1 = "10 0 0", v2 = "0 10 0", v3 = "0 0 10";
+    const std::array<std::array<std::string, 3>, 4> facets{{ { v0, v2, v1 }, { v0, v1, v3 }, { v0, v3, v2 }, { v1, v2, v3 } }};
+    std::string stl = "solid t\n";
+    for (const std::array<std::string, 3> &facet : facets)
+        stl += "facet normal 0 0 0\nouter loop\nvertex " + facet[0] + "\nvertex " + facet[1] + "\nvertex " + facet[2] +
+               "\nendloop\nendfacet\n";
+    stl += "endsolid t\n";
+
+    ScopedTemporaryFile file(".stl");
+    boost::nowide::ofstream(file.string(), std::ios::binary) << stl;
+    Model model;
+    CHECK(load_stl(file.string().c_str(), &model) == valid);
+}
+
+TEST_CASE("A binary STL with a non-finite or out-of-range vertex is refused", "[STL][Regression]")
+{
+    // A facet with a NaN vertex used to be skipped, leaving a zeroed facet in the mesh.
+    const float coordinate = GENERATE(std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), 1e30f);
+    INFO("vertex x = " << coordinate);
+
+    const indexed_triangle_set cube = its_make_cube(10., 10., 10.);
+    std::string stl(80, '\0');
+    const auto append = [&stl](const auto &value) { stl.append(reinterpret_cast<const char *>(&value), sizeof(value)); };
+    append(uint32_t(cube.indices.size()));
+    const stl_normal zero_normal = stl_normal::Zero();
+    for (size_t f = 0; f < cube.indices.size(); ++f) {
+        append(zero_normal);
+        for (int i = 0; i < 3; ++i) {
+            stl_vertex v = cube.vertices[cube.indices[f][i]];
+            if (f + 1 == cube.indices.size() && i == 0)
+                v.x() = coordinate;
+            append(v);
+        }
+        append(uint16_t(0));
+    }
+
+    ScopedTemporaryFile file(".stl");
+    boost::nowide::ofstream(file.string(), std::ios::binary) << stl;
+    Model model;
+    CHECK_FALSE(load_stl(file.string().c_str(), &model));
 }

@@ -4,6 +4,7 @@
 #include "libslic3r/Color.hpp"
 #include "libslic3r/Point.hpp"
 #include "ResourcePathUtils.hpp"
+#include "VertexCheck.hpp"
 
 #include "OBJ.hpp"
 #include "objparser.hpp"
@@ -119,6 +120,11 @@ bool load_obj(const char *path, TriangleMesh *meshptr, ObjInfo& obj_info, std::s
     for (size_t i = 0; i < num_vertices; ++ i) {
         size_t j = i * OBJ_VERTEX_LENGTH;
         its.vertices.emplace_back(data.coordinates[j], data.coordinates[j + 1], data.coordinates[j + 2]);
+        if (const char *reason = invalid_vertex_reason(its.vertices.back()); reason != nullptr) {
+            BOOST_LOG_TRIVIAL(error) << "load_obj: failed to parse " << path << ". " << reason;
+            message = _L("The file contains a vertex coordinate that is not a finite number or is out of range.");
+            return false;
+        }
         if (data.has_vertex_color) {
             RGBA color{std::clamp(data.coordinates[j + 3], 0.f, 1.f), std::clamp(data.coordinates[j + 4], 0.f, 1.f), std::clamp(data.coordinates[j + 5], 0.f, 1.f),
                        std::clamp(data.coordinates[j + 6], 0.f, 1.f)};

@@ -26,6 +26,7 @@
 #include "libslic3r_version.h"
 
 #include "bbs_3mf.hpp"
+#include "VertexCheck.hpp"
 
 #include <boost/assert/source_location.hpp>
 #include <ios>
@@ -567,22 +568,6 @@ float bbs_get_attribute_value_float(const char** attributes, unsigned int attrib
     if (const char *text = bbs_get_attribute_value_charptr(attributes, attributes_size, attribute_key); text != nullptr)
         fast_float::from_chars(text, text + strlen(text), value);
     return value;
-}
-
-// A vertex coordinate that is not a finite number ("nan", "inf", or a literal past the
-// float range, which parses as inf) crashed qhull in ModelVolume's convex hull while the
-// file was still loading. A finite one past this bound (in mm, after the unit factor) is
-// no printable model either, and scale_() of it can overflow coord_t when sliced.
-static constexpr float BBS_MAX_VERTEX_COORDINATE = 1e9f;
-
-// Returns why a parsed vertex cannot be loaded, or nullptr if it can.
-static const char* bbs_invalid_vertex_reason(const Slic3r::Vec3f &v)
-{
-    if (! v.allFinite())
-        return "Invalid vertex coordinate: not a finite number";
-    if (v.cwiseAbs().maxCoeff() > BBS_MAX_VERTEX_COORDINATE)
-        return "Invalid vertex coordinate: out of range";
-    return nullptr;
 }
 
 int bbs_get_attribute_value_int(const char** attributes, unsigned int attributes_size, const char* attribute_key)
@@ -4107,7 +4092,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             const Vec3f v(m_unit_factor * bbs_get_attribute_value_float(attributes, num_attributes, X_ATTR),
                           m_unit_factor * bbs_get_attribute_value_float(attributes, num_attributes, Y_ATTR),
                           m_unit_factor * bbs_get_attribute_value_float(attributes, num_attributes, Z_ATTR));
-            if (const char *reason = bbs_invalid_vertex_reason(v); reason != nullptr) {
+            if (const char *reason = invalid_vertex_reason(v); reason != nullptr) {
                 _stop_xml_parser(reason);
                 return true;   // the parser is stopped; returning false would overwrite the message
             }
@@ -6027,7 +6012,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                           object_unit_factor * bbs_get_attribute_value_float(attributes, num_attributes, Y_ATTR),
                           object_unit_factor * bbs_get_attribute_value_float(attributes, num_attributes, Z_ATTR));
             // The dispatcher stops this parser on `false`.
-            if (const char *reason = bbs_invalid_vertex_reason(v); reason != nullptr) {
+            if (const char *reason = invalid_vertex_reason(v); reason != nullptr) {
                 obj_parse_error_message = reason;
                 return false;
             }

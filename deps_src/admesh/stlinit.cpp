@@ -34,6 +34,7 @@
 
 #include "stl.h"
 #include "libslic3r/Format/STL.hpp"
+#include "libslic3r/Format/VertexCheck.hpp"
 
 #include "libslic3r/LocalesUtils.hpp"
 
@@ -307,16 +308,15 @@ static bool stl_read(stl_file *stl, FILE *fp, int first_facet, bool first, Impor
 		}
 #endif
 
-		// Write the facet into memory if none of facet vertices is NAN.
-		bool someone_is_nan = false;
+		// Orca: refuse the file on a vertex that is not finite or out of range, as the other model
+		// loaders do. Dropping the facet used to leave a zeroed facet behind, and an infinite vertex
+		// crashed qhull or overflowed the scaled coordinates later on.
 		for (size_t j = 0; j < 3; ++j) {
-			if (isnan(facet.vertex[j](0)) || isnan(facet.vertex[j](1)) || isnan(facet.vertex[j](2))) { 
-				someone_is_nan = true;
-				break; 
+			if (const char *reason = Slic3r::invalid_vertex_reason(facet.vertex[j]); reason != nullptr) {
+				BOOST_LOG_TRIVIAL(error) << "stl_read: facet " << i << ": " << reason;
+				return false;
 			}
 		}
-		if(someone_is_nan)
-            continue;
 
 		stl->facet_start[i] = facet;
 		stl_facet_stats(stl, facet, first);
