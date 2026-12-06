@@ -48,3 +48,14 @@ in this fork yet. The fork is tuned for a Qidi X-Max 3 (Klipper, enclosed CoreXY
 | Login dialog accepts messages and navigation from any site | `src/slic3r/GUI/WebUserLoginDialog.cpp` (`OnNavigationRequest` ~296, `OnNewWindow` ~334-347, `OnScriptMessage` ~361): a page reached from the cloud login page could call `get_login_cmd` (its reply with the PKCE verifier is posted to `'*'`) or `user_login` (login CSRF, syncing an attacker's presets). Restrict navigation, new windows and script messages to the login page's origin and post replies to that origin. Needs a real login to test. Upstream code. |
 | Moonraker live-status websocket does not verify TLS | `MoonrakerPrinterAgent.cpp` uses `ssl::verify_none`; the agent has no CA-file setting to verify against. |
 | Plugin pages load linked pages in place with the plugin bridge | `plugin/host/PluginPages.cpp`, `WebPanel.cpp`; low, plugins are trusted. |
+
+## Qidi X-Max 3 profile notes (from the bug hunt, round 6)
+
+The fork has not changed the Qidi profiles; these are in upstream's `resources/profiles/Qidi/machine/fdm_qidi_x3_common.json`.
+Changing them changes how every print starts, so check them against the printer's own Klipper macros first.
+
+| Item | Notes |
+|---|---|
+| The chamber heater is never waited for | The start G-code sends `M141 S0` early and `M141 S{overall_chamber_temperature}` after the bed mesh, with no `M191`. Because the start G-code already contains M141, Orca does not add its own `M191` wait, so ABS/ASA starts in a cold chamber. Possible fix: drop `M141 S0` and set the chamber right after `PRINT_START` with `{if activate_chamber_temp_control[0]}M191{else}M141{endif} S{overall_chamber_temperature}`. |
+| Exhaust fan gets two commands | The start G-code sets `M106 P3 S255`, then Orca sets the filament's exhaust speed (`activate_air_filtration`). For ABS/ASA the exhaust runs full during heating and the purge line. Fix: remove `M106 P3 S255` from the start G-code and let the filament settings drive P3. |
+| Chamber wait runs the side fan | `GCodeWriter::set_chamber_temperature(wait=true)` wraps `M191` in `M106 P2 S255/S0`; on the X-Max 3 P2 is the side part fan. Only reached if a start G-code has no M141/M191 (not the stock one). |
