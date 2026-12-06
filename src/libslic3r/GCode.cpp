@@ -3742,9 +3742,15 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
             avoider.kinematics = print.config().motor_resonance_kinematics.value == MotorResonanceKinematics::CoreXY ?
                                      ShakeTune::MotorKinematics::CoreXY : ShakeTune::MotorKinematics::Cartesian;
             avoider.bands = std::move(bands);
-            // Orca sends machine_max_jerk_x to Klipper as its square corner velocity.
-            const std::vector<double> &jerk = print.config().machine_max_jerk_x.values;
-            avoider.square_corner_velocity  = !jerk.empty() && jerk.front() > 0. ? jerk.front() : 5.;
+            // Klipper gets a square corner velocity from Orca only with default_jerk set; without it
+            // printer.cfg's applies, which Orca cannot see. Other firmware get machine_max_jerk_x.
+            const auto front = [](const auto &opt) { return opt.values.empty() ? 0. : opt.values.front(); };
+            const PrintConfig &config = print.config();
+            if (config.gcode_flavor.value == gcfKlipper)
+                avoider.square_corner_velocity = MotorResonanceAvoider::klipper_square_corner_velocity(
+                    front(m_config.default_jerk), front(config.machine_max_jerk_x), front(config.machine_max_jerk_y));
+            else
+                avoider.square_corner_velocity = front(config.machine_max_jerk_x) > 0. ? front(config.machine_max_jerk_x) : 5.;
             // The longest minimum layer time of the filaments that slow down to keep it.
             for (unsigned int id : print.extruders())
                 if (print.config().slow_down_for_layer_cooling.get_at(id))
@@ -4874,6 +4880,9 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                 // Reset the cooling buffer internal state (the current position, feed rate, accelerations).
                 m_cooling_buffer->set_current_extruder(initial_extruder_id, get_extruder_id(initial_extruder_id));
                 m_cooling_buffer->reset(this->writer().get_position());
+                // The travel to this object went straight to the file, past the avoider as well.
+                if (m_motor_resonance_avoider)
+                    m_motor_resonance_avoider->reset();
                 // The belt first-layer band is tracked per object as well: if the previous
                 // object ended inside the band, this one has to open its own.
                 m_belt_in_band = false;

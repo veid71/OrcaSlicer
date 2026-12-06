@@ -407,6 +407,29 @@ void MotorResonanceAvoider::emit_line(std::string_view line, const double *targe
     m_emitted_f = desired;
 }
 
+double MotorResonanceAvoider::klipper_square_corner_velocity(double default_jerk, double max_jerk_x, double max_jerk_y)
+{
+    if (!(default_jerk >= 0.01)) // also a nil (NaN) value
+        return 5.;
+    double scv = default_jerk;
+    if (max_jerk_x > 0.)
+        scv = std::min(scv, max_jerk_x);
+    if (max_jerk_y > 0.)
+        scv = std::min(scv, max_jerk_y);
+    return scv;
+}
+
+void MotorResonanceAvoider::reset()
+{
+    m_have_xy    = false;
+    m_x          = 0.;
+    m_y          = 0.;
+    m_f          = 0.;
+    m_intended_f = 0.;
+    m_intended_f_text.clear();
+    m_emitted_f  = 0.;
+}
+
 std::string MotorResonanceAvoider::process_layer(std::string &&gcode)
 {
     if (gcode.empty())

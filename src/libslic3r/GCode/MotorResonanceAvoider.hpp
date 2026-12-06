@@ -72,7 +72,15 @@ public:
 
     explicit MotorResonanceAvoider(Config config);
 
+    // Klipper's square corner velocity while printing (mm/s). Orca sets it only when default_jerk is
+    // set, capped by the machine's X and Y jerk limits as GCodeWriter::set_jerk_xy() does; otherwise
+    // the printer keeps its own, taken to be Klipper's default of 5 mm/s.
+    static double klipper_square_corner_velocity(double default_jerk, double max_jerk_x, double max_jerk_y);
+
     std::string process_layer(std::string &&gcode);
+    // Forgets the position and feedrate carried from the layers processed so far, for when G-code
+    // that did not pass through process_layer() has moved the toolhead and set its feedrate.
+    void reset();
 
 private:
     // A G1 extrusion move inside a bracket.

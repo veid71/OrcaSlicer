@@ -254,6 +254,30 @@ TEST_CASE("Avoider keeps the position across Klipper settings commands and tool 
     CHECK(out.find("G1 X10 Y10 E0.5 F3299\n") != std::string::npos);
 }
 
+TEST_CASE("Avoider restores no feedrate after a reset", "[MotorResonance]")
+{
+    // The first layer ends on a slowed move, leaving the feedrate it asked for to be restored. A reset stands for
+    // the G-code written straight to the file between objects, which sets a feedrate the avoider never sees.
+    MotorResonanceAvoider avoider(corexy_band_on_motor_a());
+    const std::string     first = avoider.process_layer("G90\nM83\nG1 X0 Y0 F3600\n"
+                                                        ";_MOTOR_RESONANCE_START\n"
+                                                        "G1 X10 Y10 E0.5\n"
+                                                        ";_MOTOR_RESONANCE_END\n");
+    REQUIRE(first.find("G1 X10 Y10 E0.5 F3299\n") != std::string::npos);
+    avoider.reset();
+    CHECK(avoider.process_layer("G1 X30 Y20 E0.5\n") == "G1 X30 Y20 E0.5\n");
+}
+
+TEST_CASE("Klipper's square corner velocity is the default jerk Orca sends, else Klipper's default", "[MotorResonance]")
+{
+    // No default jerk: Orca sends none and the printer keeps its own, Klipper's 5 mm/s by default.
+    CHECK_THAT(MotorResonanceAvoider::klipper_square_corner_velocity(0., 9., 9.), Catch::Matchers::WithinAbs(5., 1e-9));
+    CHECK_THAT(MotorResonanceAvoider::klipper_square_corner_velocity(7., 9., 9.), Catch::Matchers::WithinAbs(7., 1e-9));
+    // Capped by the machine's jerk limits, as the writer caps what it sends.
+    CHECK_THAT(MotorResonanceAvoider::klipper_square_corner_velocity(12., 9., 10.), Catch::Matchers::WithinAbs(9., 1e-9));
+    CHECK_THAT(MotorResonanceAvoider::klipper_square_corner_velocity(12., 0., 0.), Catch::Matchers::WithinAbs(12., 1e-9));
+}
+
 TEST_CASE("Nearest quiet speed goes above a band, raising the acceleration just enough to hold it", "[MotorResonance]")
 {
     // 65 mm/s along X is 15 mm/s above the band's floor and 5 below its ceiling, so 70 is nearer.
