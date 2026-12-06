@@ -14,7 +14,7 @@ same as upstream's.
 ## 2026-12-06: new features
 
 - **Pause before an object in the middle of a layer** (empty by default). Object settings (Objects list > Add
-  settings, or Process > Others > Special mode): "Pause before this object at heights", e.g. `5.2; 12` (semicolons;
+  settings, or Process > Others > Special mode): "Pause before object at heights", e.g. `5.2; 12` (semicolons;
   a decimal comma is fine). On the first layer at or above each height the printer runs its pause G-code (Klipper
   PAUSE) right before that object, after the objects printed before it on that layer, so a magnet or nut can be
   dropped in. One pause per layer covers every object due on it. The preview and time estimate show it like a
