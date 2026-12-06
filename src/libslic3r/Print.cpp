@@ -2756,6 +2756,20 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             size_t(brim_filament - 1) < m_config.filament_is_mixed.values.size() && m_config.filament_is_mixed.values[brim_filament - 1])
             return { L("The brim filament cannot be a mixed filament."), object, "brim_filament_id" };
 
+    for (const PrintObject *object : m_objects) {
+        const std::string &pause_heights = object->config().pause_before_object_heights.value;
+        if (pause_heights.empty())
+            continue;
+        std::vector<double> heights;
+        if (! PrintObject::parse_pause_heights(pause_heights, heights))
+            // TRN "%1%" is the text the user typed into the "Pause before object at heights" setting.
+            return { Slic3r::format(_u8L("\"%1%\" is not a list of heights. Enter heights in mm separated by semicolons, for example \"5.2; 12\"."), pause_heights),
+                     object, "pause_before_object_heights" };
+        if (! heights.empty() && m_config.machine_pause_gcode.value.empty())
+            warn(_u8L("An object pauses before some of its layers, but the printer has no pause G-code, so the print will not stop."),
+                 "machine_pause_gcode", object);
+    }
+
     if ((this->has_wipe_tower() || this->has_belt_purge_tower()) && ! m_objects.empty()) {
         // Orca: wipe_tower_filament (issue #10971) is inserted into the tool order after
         // resolve_mixed_filaments has expanded every mixed (virtual) slot, so a mixed slot here

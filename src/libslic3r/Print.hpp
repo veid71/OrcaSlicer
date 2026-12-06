@@ -433,6 +433,9 @@ public:
     // trimming and the spiral vase probe, and widening it would perturb belt
     // support output.
     bool                         has_belt_brim() const;
+    // Reads pause_before_object_heights ("5.2, 12"): the Z heights in mm before which the print pauses
+    // for this object. Returns false, leaving `heights` empty, when the text is not such a list.
+    static bool                  parse_pause_heights(const std::string &text, std::vector<double> &heights);
     // Brim filament for this object's belt brim, returned in the 1-based domain of
     // PrintRegion::outer_wall_filament_id and the raw values pushed into
     // LayerTools::extruders in ToolOrdering::collect_extruders (ToolOrdering reindexes

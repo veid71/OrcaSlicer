@@ -7663,6 +7663,33 @@ LayerResult GCode::process_layer(
         return this->emit_belt_brim_bands(print, layers, single_object_instance_idx, extruder_id);
     };
 
+    // Orca: pause_before_object_heights. The print pauses right before the first extrusion on this layer of
+    // an object due for a pause here, so the objects printed before it on the layer are done and it is not
+    // started. One pause serves every object due on the layer: when the first of them comes up, none of
+    // them has printed this layer yet. Objects without the setting cost a single empty() check.
+    bool object_pause_done = false;
+    auto pause_before_object = [&](const InstanceToPrint &instance) -> std::string {
+        const std::string &heights_text = instance.print_object.config().pause_before_object_heights.value;
+        if (object_pause_done || heights_text.empty() || m_writer.filament() == nullptr)
+            return {};
+        const Layer *object_layer = layers[instance.layer_id].object_layer;
+        std::vector<double> heights;
+        if (object_layer == nullptr || ! PrintObject::parse_pause_heights(heights_text, heights))
+            return {};
+        // The first layer of the object at or above a height pauses.
+        const double below_z = object_layer->lower_layer != nullptr ? object_layer->lower_layer->print_z : 0.;
+        if (std::none_of(heights.begin(), heights.end(), [&](double z) {
+                return object_layer->print_z > z - EPSILON && below_z < z - EPSILON; }))
+            return {};
+        object_pause_done = true;
+        // Leave the previous object as a layer change would: retracted, lifted and out of its exclude-object block.
+        std::string pause = this->retract(false, false, auto_lift_type, true);
+        m_writer.add_object_end_labels(pause);
+        const unsigned int filament_id = m_writer.filament()->id();
+        const CustomGCode::Item item{ print_z, CustomGCode::PausePrint, int(filament_id) + 1, "", "" };
+        return pause + ProcessLayer::emit_custom_gcode_per_print_z(*this, &item, filament_id, first_extruder_id, print.config());
+    };
+
     for (unsigned int extruder_id : layer_tools.extruders)
     {
         if (print.config().skirt_type == stCombined && !print.skirt_brim_groups().empty()) {
@@ -7821,6 +7848,7 @@ LayerResult GCode::process_layer(
                 InstanceToPrint &instance_to_print = instances_to_print[visit.instance_idx];
                 const auto& inst = instance_to_print.print_object.instances()[instance_to_print.instance_id];
                 const LayerToPrint &layer_to_print = layers[instance_to_print.layer_id];
+                gcode += pause_before_object(instance_to_print);
                 if (visit.first_visit && print_wipe_extrusions == (is_anything_overridden ? 1 : 0)) {
                     gcode += generate_object_skirt_group(print, instance_to_print.print_object, instance_to_print.instance_id, layer_tools, layer, extruder_id);
                     const PrintObject &vobj = instance_to_print.print_object;
@@ -8071,6 +8099,7 @@ LayerResult GCode::process_layer(
                                    [&](const auto &kv) { return kv.first.obj == &instance_to_print.print_object; });
 
                 // --- Shared instance preamble (mirrors Orca's main instance loop) ---
+                gcode += pause_before_object(instance_to_print);
                 const LayerToPrint &layer_to_print = layers[instance_to_print.layer_id];
                 const auto &inst = instance_to_print.print_object.instances()[instance_to_print.instance_id];
 

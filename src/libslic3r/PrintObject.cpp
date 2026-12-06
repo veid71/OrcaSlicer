@@ -38,6 +38,7 @@
 #include "AABBTreeIndirect.hpp"
 #include "AABBTreeLines.hpp"
 #include "libslic3r.h"
+#include "LocalesUtils.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -1417,6 +1418,34 @@ void PrintObject::clear_support_layers()
 // a stale zero shear factor would silently drop the brim.  BeltBrim.cpp itself
 // reads the real belt floor through BeltFloorContext, where the parameters are
 // guaranteed current.
+bool PrintObject::parse_pause_heights(const std::string &text, std::vector<double> &heights)
+{
+    // Heights are separated by semicolons, so that a decimal comma ("5,2") is read as a decimal point
+    // instead of as two heights.
+    heights.clear();
+    size_t start = 0;
+    while (start <= text.size()) {
+        size_t end = text.find(';', start);
+        if (end == std::string::npos)
+            end = text.size();
+        const size_t first = text.find_first_not_of(" \t", start);
+        if (first < end) {
+            const size_t last = text.find_last_not_of(" \t", end - 1);
+            std::string token = text.substr(first, last + 1 - first);
+            std::replace(token.begin(), token.end(), ',', '.');
+            size_t consumed = 0;
+            const double z  = string_to_double_decimal_point(token, &consumed);
+            if (consumed != token.size() || ! std::isfinite(z) || z <= 0.) {
+                heights.clear();
+                return false;
+            }
+            heights.push_back(z);
+        }
+        start = end + 1;
+    }
+    return true;
+}
+
 bool PrintObject::has_belt_brim() const
 {
     if (! m_print->has_tilted_belt())
@@ -1967,6 +1996,8 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "wave_overhang_floor_aux_fan_speed"
             || opt_key == "wave_overhang_min_layer_time"
             || opt_key == "wave_overhang_min_angle") {
+            invalidated |= m_print->invalidate_step(psGCodeExport);
+        } else if (opt_key == "pause_before_object_heights") {
             invalidated |= m_print->invalidate_step(psGCodeExport);
         } else if (opt_key == "brim_filament_id") {
             // The belt brim is built with the supports and takes its line width from the brim filament's nozzle.

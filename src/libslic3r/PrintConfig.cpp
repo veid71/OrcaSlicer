@@ -4850,6 +4850,19 @@ void PrintConfigDef::init_fff_params()
     def->mode    = comAdvanced;
     def->set_default_value(new ConfigOptionBool(0));
 
+    def = this->add("pause_before_object_heights", coString);
+    def->label = L("Pause before object at heights");
+    def->category = L("Advanced");
+    def->tooltip = L("Pause the print just before this object prints its layer at each of these heights, for example "
+                     "to insert magnets or nuts into a cavity. Objects printed earlier on that layer are finished first. "
+                     "Enter Z heights in mm, as shown by the layer slider of the preview, separated by semicolons, for "
+                     "example \"5.2; 12\". The pause happens on the first layer of the object at or above each height "
+                     "and runs the printer's pause G-code. Leave empty to never pause.");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->mode = comAdvanced;
+    def->gui_type = ConfigOptionDef::GUIType::one_string;
+    def->set_default_value(new ConfigOptionString(""));
+
     // BBS
     def = this->add("enable_arc_fitting", coEnum);
     def->label = L("Arc fitting");
