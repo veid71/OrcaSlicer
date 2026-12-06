@@ -276,10 +276,11 @@ function CreateVendorBlock(vendorName)
 	if( alt == "Other")
 		alt = "Orca colosseum";
 	
-	return 	'<div class="OneVendorBlock" Vendor="' + vendorName + '">' +
+	/*----Names are escaped, and handlers read them back from attributes, so a name cannot add markup or script----*/
+	return 	'<div class="OneVendorBlock" Vendor="' + EscapeHtml(vendorName) + '">' +
 			'	<div class="BlockBanner">' +
-			'		<a>' + alt + '</a>' +
-			'		<div class="BannerBtns" onClick="ChooseVendor('+"\'"+vendorName+"\'"+')">'+
+			'		<a>' + EscapeHtml(alt) + '</a>' +
+			'		<div class="BannerBtns" onClick="ChooseVendor(this.closest(\'.OneVendorBlock\').getAttribute(\'vendor\'))">'+
 			'			<div class="modelCount"></div>' +
 			'			<input type="checkbox" class="VendorCheckbox"/>'+
 			'		</div>'+	
@@ -309,18 +310,18 @@ function CreatePrinterBlock(OneModel)
 	else if (vendor == "RolohaunDesign" && modelName.startsWith("Rolohaun"))
 		modelName = modelName.slice(("Rolohaun").length);
 
-	return	'<div class="PrinterBlock" onClick="ChooseModel(\''+vendor+'\',\''+OneModel['model']+'\')">'+
+	return	'<div class="PrinterBlock" data-vendor="' + EscapeHtml(vendor) + '" data-model="' + EscapeHtml(OneModel['model']) + '" onClick="ChooseModel(this.dataset.vendor, this.dataset.model)">'+
 			'	<div class="PImg">'+
-			'		<img class="ModelThumbnail" src="' + OneModel['cover'] + '" onerror="this.onerror=null;this.src=\'../img/printer-dummy.png\';"/>'+
+			'		<img class="ModelThumbnail" src="' + EscapeHtml(OneModel['cover']) + '" onerror="this.onerror=null;this.src=\'../img/printer-dummy.png\';"/>'+
 			'	</div>'+
 			'	<div class="PrinterInfoMark">?</div>'+
 			'	<div class="PrinterInfo">'+
 			'		<div class="title">' + T("nozzle", "Nozzle") + '</div>'+
-			'		<div class="value">' + OneModel['nozzle_diameter'].replaceAll(";", " · ") + '</div>'+
+			'		<div class="value">' + EscapeHtml(OneModel['nozzle_diameter'].replaceAll(";", " · ")) + '</div>'+
 			'	</div>'+
 			'	<div style="display: flex;">'+
-			'		<div class="ModelCheckBox" vendor="' +vendor+ '" model="'+OneModel['model']+'"></div>'+
-			'		<div class="PName">'+ modelName +'</div>'+ // ><p>'+ vendorName +'</p>
+			'		<div class="ModelCheckBox" vendor="' +EscapeHtml(vendor)+ '" model="'+EscapeHtml(OneModel['model'])+'"></div>'+
+			'		<div class="PName">'+ EscapeHtml(modelName) +'</div>'+ // ><p>'+ vendorName +'</p>
 			'	</div>'+
 			'</div>';
 }
@@ -340,7 +341,7 @@ function UpdateSidebarVendors()
 		let vendor = el.getAttribute('vendor');
 		UpdateVendorCheckbox(vendor);
 		let label = vendor == "Custom" ? T("custom_vendor", "Custom") : vendor;
-		SidebarHTML +=`<div class="SidebarItem" vendor="${vendor}" onclick="scrollToVendor(this.getAttribute('vendor'))">${label}</div>`;
+		SidebarHTML +=`<div class="SidebarItem" vendor="${EscapeHtml(vendor)}" onclick="scrollToVendor(this.getAttribute('vendor'))">${EscapeHtml(label)}</div>`;
 	});
 	$('#SidebarVendors').html(SidebarHTML)
 }

@@ -350,7 +350,7 @@ function ShowRecentFileList( pList )
 {
 	let nTotal=pList.length;
 	
-	let strHtml='';
+	let FileItems=[];
 	for(let n=0;n<nTotal;n++)
 	{
 		let OneFile=pList[n];
@@ -369,26 +369,32 @@ function ShowRecentFileList( pList )
 		let btnStyle = isExist ? "ButtonStyleConfirm" : "ButtonStyleDisabled";
 		let btnPath  = isExist ? sPath : ""; // blank path will disable btn event
 		
-		let sBadge=sPublished? '<span class="FilePublishedBadge">'+T("published_badge", "PUB")+'</span>':'';
-		let sLogoBadge=sPublished? '<img class="FileLogoBadge" src="../../images/OrcaSlicer_gradient_circle.svg" alt="" />':'';
+		/*----The name, path and time come from the file name, so they are set as text and attributes, never parsed as HTML----*/
+		let FileImg=$('<div class="FileImg"></div>').append(
+			$('<img alt="No Image" />').one('error', function() { this.src='img/d.png'; }).attr('src', sImg || 'img/d.png'));
+		let NamePack=$('<div class="FileNamePack"></div>');
+		if(sPublished)
+		{
+			FileImg.append('<img class="FileLogoBadge" src="../../images/OrcaSlicer_gradient_circle.svg" alt="" />');
+			NamePack.append($('<span class="FilePublishedBadge"></span>').text(T("published_badge", "PUB")));
+		}
+		NamePack.append($('<div class="FileName TextS1"></div>').text(sName));
 
-		let TmpHtml='<div class="FileItem"  fpath="'+sPath+'"  >'+
-						'<a class="FileTip" title="'+sPath+'"></a>'+
-						'<div class="FileImg" ><img src="'+sImg+'" onerror="this.onerror=null;this.src=\'img/d.png\';"  alt="No Image"  />'+sLogoBadge+'</div>'+
-						'<div class="FileNamePack">'+sBadge+'<div class="FileName TextS1">'+sName+'</div></div>'+
-						'<div class="FileDate">'+sTime+'</div>'+
-						'<div class="FileActions">'+
-							'<div class="FileActionsReveal '+btnStyle+' ButtonTypeWindow trans" fpath="'+btnPath+'" data-i18n="show_in_folder">Show in folder</div>'+
-							'<div class="FileActionsRemove ButtonStyleAlert ButtonTypeWindow" fpath="'+sPath+'">'+
-								'<div class="icon16"/></div>'+
-							'</div>'+
-						'</div>'+
-			    	'</div>';
-		
-		strHtml+=TmpHtml;
+		let FileItem=$('<div class="FileItem"></div>').attr('fpath', sPath).append(
+			$('<a class="FileTip"></a>').attr('title', sPath),
+			FileImg,
+			NamePack,
+			$('<div class="FileDate"></div>').text(sTime),
+			$('<div class="FileActions"></div>').append(
+				$('<div class="ButtonTypeWindow trans" data-i18n="show_in_folder">Show in folder</div>')
+					.addClass('FileActionsReveal '+btnStyle).attr('fpath', btnPath),
+				$('<div class="FileActionsRemove ButtonStyleAlert ButtonTypeWindow"></div>').attr('fpath', sPath)
+					.append('<div class="icon16"></div>')));
+
+		FileItems.push(FileItem);
 	}
 	
-	$("#FileList").html(strHtml);	
+	$("#FileList").empty().append(FileItems);
 	TranslatePage();   // translate the data-i18n attributes on the freshly inserted cards
 	
     Set_RecentFile_MouseRightBtn_Event();
@@ -638,7 +644,8 @@ function ShowStaffPick( ModelList )
 		return;
 	}
 	
-	let strPickHtml='';
+	/*----The model and designer come from the web, so they are set as text and attributes, never parsed as HTML----*/
+	let PickItems=[];
 	for(let a=0;a<PickTotal;a++)
 	{
 		let OnePickModel=ModelList[a];
@@ -650,14 +657,15 @@ function ShowStaffPick( ModelList )
 		let DesignerName=OnePickModel['design']['designCreator']['name'];
 		let DesignerAvatar=OnePickModel['design']['designCreator']['avatar']+'?image_process=resize,w_32/format,webp';
 		
-		strPickHtml+='<div class="HotModelPiece swiper-slide"  onClick="OpenOneStaffPickModel('+ModelID+')" >'+
-			    '<div class="HotModel_Designer_Info"><img src="'+DesignerAvatar+'" /><span class="TextS2">'+DesignerName+'</span></div>'+
-				'	<div class="HotModel_PrevBlock"><img class="HotModel_PrevImg" src="'+ModelCover+'" /></div>'+
-				'	<div  class="HotModel_NameText TextS1" title="'+ModelName+'">'+ModelName+'</div>'+
-				'</div>';
+		PickItems.push($('<div class="HotModelPiece swiper-slide"></div>').on('click', function() { OpenOneStaffPickModel(ModelID); }).append(
+			$('<div class="HotModel_Designer_Info"></div>').append(
+				$('<img />').attr('src', DesignerAvatar),
+				$('<span class="TextS2"></span>').text(DesignerName)),
+			$('<div class="HotModel_PrevBlock"></div>').append($('<img class="HotModel_PrevImg" />').attr('src', ModelCover)),
+			$('<div class="HotModel_NameText TextS1"></div>').attr('title', ModelName).text(ModelName)));
 	}
 	
-	$('#HotModelList').html(strPickHtml);
+	$('#HotModelList').empty().append(PickItems);
 	InitStaffPick();
 	$('#HotModelArea').show();
 }

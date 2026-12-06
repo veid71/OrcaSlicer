@@ -257,6 +257,17 @@ function clearCookie(name) {
 }
 
 
+/*----Profile and preset names may hold any character, so escape them before building HTML with them----*/
+function EscapeHtml(str)
+{
+	return String(str)
+		.replace(/&/g, "&amp;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;")
+		.replace(/\"/g, "&quot;")
+		.replace(/'/g, "&#039;");
+}
+
 /*--------Studio WX Message-------*/
 function IsInSlicer()
 {

@@ -39,7 +39,7 @@ function SortUI()
 	{
 		let sModel=ModelList[n];	
 		/* ORCA use label tag to allow checkbox to toggle when user ckicked to text */
-		HtmlMode+='<label><input type="checkbox" mode="'+sModel['model']+'"  nozzle="'+sModel['nozzle_selected']+'"   onChange="MachineClick()" /><span>'+sModel['model']+'</span></label>';
+		HtmlMode+='<label><input type="checkbox" mode="'+EscapeHtml(sModel['model'])+'"  nozzle="'+EscapeHtml(sModel['nozzle_selected'])+'"   onChange="MachineClick()" /><span>'+EscapeHtml(sModel['model'])+'</span></label>';
 	}
 	
 	$('#MachineList .CValues').append(HtmlMode);	
@@ -122,7 +122,7 @@ function SortUI()
 		    if(!TypeHtmlArray.hasOwnProperty(LowType))
 		    {
 				/* ORCA use label tag to allow checkbox to toggle when user ckicked to text */
-			    let HtmlType='<label><input type="checkbox" filatype="'+fType+'" onChange="FilaClick()"   /><span>'+fType+'</span></label>';
+			    let HtmlType='<label><input type="checkbox" filatype="'+EscapeHtml(fType)+'" onChange="FilaClick()"   /><span>'+EscapeHtml(fType)+'</span></label>';
 			
 				TypeHtmlArray[LowType]=HtmlType;
 		    }
@@ -132,7 +132,7 @@ function SortUI()
 			if(!VendorHtmlArray.hasOwnProperty(lowVendor))
 		    {
 				/* ORCA use label tag to allow checkbox to toggle when user ckicked to text */
-			    let HtmlVendor='<label><input type="checkbox" vendor="'+fVendor+'"  onChange="VendorClick()" /><span>'+fVendor+'</span></label>';
+			    let HtmlVendor='<label><input type="checkbox" vendor="'+EscapeHtml(fVendor)+'"  onChange="VendorClick()" /><span>'+EscapeHtml(fVendor)+'</span></label>';
 				
 				VendorHtmlArray[lowVendor]=HtmlVendor;
 		    }
@@ -142,7 +142,7 @@ function SortUI()
 	        if(pFila.length==0)
 		    {
 				/* ORCA use label tag to allow checkbox to toggle when user ckicked to text */
-			    let HtmlFila='<label class="MItem"><input type="checkbox" onChange="UpdateStats()" vendor="'+fVendor+'"  filatype="'+fType+'" filalist="'+fWholeName+';'+'"  model="'+fModel+'" name="'+fShortName+'" /><span>'+fShortName+'</span></label>';
+			    let HtmlFila='<label class="MItem"><input type="checkbox" onChange="UpdateStats()" vendor="'+EscapeHtml(fVendor)+'"  filatype="'+EscapeHtml(fType)+'" filalist="'+EscapeHtml(fWholeName)+';'+'"  model="'+EscapeHtml(fModel)+'" name="'+EscapeHtml(fShortName)+'" /><span>'+EscapeHtml(fShortName)+'</span></label>';
 			
 			    $("#ItemBlockArea").append(HtmlFila);
 		    } 

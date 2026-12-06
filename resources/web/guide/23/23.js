@@ -108,8 +108,9 @@ function UpdateCustomFilaments( CFList )
 		let F_id=pItem['id'];
 		let F_name=pItem['name'];
 		
+		/*----The name is the user's preset name: escaped, and the handler reads the id back from an attribute----*/
 		let strAdd='<div class="CFilament_Item">'+
-			       '<a  class="CFilament_Name" title="'+F_name+'">'+F_name+'</a><img onClick="CFEdit(\''+F_id+'\')" class="CFilament_EditBtn" src="../../image/edit.svg" />'+
+			       '<a  class="CFilament_Name" title="'+EscapeHtml(F_name)+'">'+EscapeHtml(F_name)+'</a><img data-id="'+EscapeHtml(F_id)+'" onClick="CFEdit(this.dataset.id)" class="CFilament_EditBtn" src="../../image/edit.svg" />'+
 		           '</div>';
 		
 		strHtml+=strAdd;
