@@ -71,8 +71,9 @@ inside a band, given the move's direction, is changed:
   moves go above their bands when that is nearer on average (weighted by length) and feasible,
   otherwise all go below. Feasible means every move that holds its current speed for at least half
   its length can also hold the faster one, under a trapezoidal planner that starts and ends the path
-  at rest and takes corners at Klipper's junction speed for the square corner velocity (Orca sends
-  `machine_max_jerk_x` as that). If the path's acceleration is not enough, the lowest one that is,
+  at rest and takes corners at Klipper's junction speed for the square corner velocity (on Klipper
+  the `default_jerk` Orca sends, capped by the machine jerk limits, or Klipper's default of 5 mm/s
+  when `default_jerk` is 0 and printer.cfg's value applies). If the path's acceleration is not enough, the lowest one that is,
   rounded up to 100 mm/s² and no higher than the machine limit, is set at the start of the path and
   the original restored at its end; the writer's own clamped value is what the marker carries, so
   restoring it keeps the writer's view of the firmware right. Moves are never sped up when they no
