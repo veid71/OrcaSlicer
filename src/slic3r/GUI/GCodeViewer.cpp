@@ -4896,11 +4896,13 @@ void GCodeViewer::render_legend_color_arr_recommen(float window_padding)
 }
 
 // The filament cost of each object instance on the current plate, its supports included, and what the
-// plate's total adds on top (purge, prime tower, machine time).
-static void render_cost_by_object(ImGuiWrapper &imgui, float window_padding, double plate_total_cost)
+// plate's total adds on top (purge, prime tower, machine time). The masses are the viewer's copies, taken
+// when the preview was loaded, so the table matches what the preview shows and never reads the live result.
+static void render_cost_by_object(ImGuiWrapper &imgui, float window_padding, double plate_total_cost,
+                                  const std::vector<GCodeProcessorResult::ObjectMass> &object_masses,
+                                  const std::vector<GCodeProcessorResult::ObjectMass> &support_masses)
 {
-    const GCodeProcessorResult *result = wxGetApp().plater()->get_partplate_list().get_current_slice_result();
-    if (result == nullptr || result->object_masses.empty())
+    if (object_masses.empty())
         return;
     ImGui::Spacing();
     ImGui::Dummy({ window_padding, window_padding });
@@ -4916,13 +4918,13 @@ static void render_cost_by_object(ImGuiWrapper &imgui, float window_padding, dou
         double objects_cost = 0.;
         // Instances of one object are numbered only when there are several.
         std::map<std::string, int> name_count;
-        for (const GCodeProcessorResult::ObjectMass &object : result->object_masses)
+        for (const GCodeProcessorResult::ObjectMass &object : object_masses)
             ++name_count[object.name];
-        for (size_t i = 0; i < result->object_masses.size(); ++i) {
-            const GCodeProcessorResult::ObjectMass &object = result->object_masses[i];
+        for (size_t i = 0; i < object_masses.size(); ++i) {
+            const GCodeProcessorResult::ObjectMass &object = object_masses[i];
             GCodeProcessorResult::ObjectMass::Sum   sum    = object.total();
-            if (i < result->support_masses.size())
-                sum.add(result->support_masses[i].total());
+            if (i < support_masses.size())
+                sum.add(support_masses[i].total());
             if (sum.mass <= 0.)
                 continue;
             objects_cost += sum.cost;
@@ -6495,7 +6497,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     }
 
     if (wxGetApp().is_editor()) {
-        render_cost_by_object(imgui, window_padding, ps.total_cost);
+        render_cost_by_object(imgui, window_padding, ps.total_cost, m_object_masses, m_support_masses);
         render_slice_history_legend(imgui, window_padding);
         render_print_log_legend(imgui, window_padding, m_layers_slider->GetHigherValue() + 1, m_layers_slider->GetHigherValueD());
     }
