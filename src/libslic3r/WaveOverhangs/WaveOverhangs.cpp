@@ -168,14 +168,24 @@ struct NarrowSplitCandidate {
     Point   b;
     Point   midpoint;
     double  distance_sq{ std::numeric_limits<double>::infinity() };
-    Polygon slit;
 };
 
-ClosestBoundaryPair find_closest_boundary_pair(const ExPolygon &a, const ExPolygon &b, const ExPolygon &container)
+// Closest pair of boundary points of a and b whose midpoint lies in container.
+// Only pairs closer than max_distance are of interest, so a boundary point
+// farther than that from the other shape's bounding box is skipped.
+ClosestBoundaryPair find_closest_boundary_pair(const ExPolygon &a, const ExPolygon &b, const ExPolygon &container, coord_t max_distance)
 {
     ClosestBoundaryPair best;
 
+    const BoundingBox bbox_a = get_extents(a.contour).inflated(max_distance);
+    const BoundingBox bbox_b = get_extents(b.contour).inflated(max_distance);
+    if (! bbox_a.overlap(bbox_b))
+        return best;
+
     auto try_pair = [&](const Point &src, const ExPolygon &other, bool src_is_a) {
+        if (! (src_is_a ? bbox_b : bbox_a).contains(src))
+            return;
+
         Point projected = other.point_projection(src);
         const double distance_sq = (projected - src).cast<double>().squaredNorm();
         if (distance_sq >= best.distance_sq)
@@ -258,7 +268,7 @@ Polygon make_effective_split_slit(const ExPolygon &wave_cover, const Point &a, c
     return {};
 }
 
-Polygons generate_narrow_split_slits(const ExPolygon &wave_cover, coord_t wave_spacing, coord_t minimum_wave_width)
+Polygons generate_narrow_split_slits(const ExPolygon &wave_cover, coord_t wave_spacing, coord_t minimum_wave_width, double arc_tolerance)
 {
     const coord_t effective_minimum_width = std::max<coord_t>(0, minimum_wave_width);
     if (effective_minimum_width <= 0)
@@ -281,16 +291,15 @@ Polygons generate_narrow_split_slits(const ExPolygon &wave_cover, coord_t wave_s
         candidate.b = pair.b;
         candidate.distance_sq = pair.distance_sq;
         candidate.midpoint = (0.5 * (pair.a.cast<double>() + pair.b.cast<double>())).cast<coord_t>();
-        candidate.slit = make_effective_split_slit(wave_cover, pair.a, pair.b, wave_spacing + slit_extension, slit_half_width, wave_spacing);
-        if (! candidate.slit.is_valid())
-            return;
-
         candidates.push_back(std::move(candidate));
     };
 
+    // The boundary pairs between the outer contour and the holes, and between
+    // holes, do not depend on the inset, so collect them once.
+    bool hole_pairs_collected = false;
     for (double inset_fraction : inset_fractions) {
         const coord_t inset_depth = std::max<coord_t>(1, coord_t(std::round(inset_fraction * double(wave_spacing))));
-        const ExPolygons inset_components = offset_ex(wave_cover, -float(inset_depth), jtRound, 0.);
+        const ExPolygons inset_components = offset_ex(wave_cover, -float(inset_depth), jtRound, arc_tolerance);
         const bool component_count_changed = inset_components.size() > 1;
         const bool hole_count_changed = total_hole_count(inset_components) != original_hole_count;
         if (! component_count_changed && ! hole_count_changed)
@@ -299,25 +308,26 @@ Polygons generate_narrow_split_slits(const ExPolygon &wave_cover, coord_t wave_s
         if (component_count_changed) {
             for (size_t i = 0; i < inset_components.size(); ++i) {
                 for (size_t j = i + 1; j < inset_components.size(); ++j) {
-                    ClosestBoundaryPair pair = find_closest_boundary_pair(inset_components[i], inset_components[j], wave_cover);
+                    ClosestBoundaryPair pair = find_closest_boundary_pair(inset_components[i], inset_components[j], wave_cover, effective_minimum_width);
                     append_candidate(pair);
                 }
             }
         }
 
-        if (hole_count_changed && ! wave_cover.holes.empty()) {
+        if (hole_count_changed && ! hole_pairs_collected && ! wave_cover.holes.empty()) {
+            hole_pairs_collected = true;
             ExPolygon outer_boundary;
             outer_boundary.contour = wave_cover.contour;
 
             for (size_t hole_idx = 0; hole_idx < wave_cover.holes.size(); ++hole_idx) {
                 ExPolygon hole_boundary;
                 hole_boundary.contour = wave_cover.holes[hole_idx];
-                append_candidate(find_closest_boundary_pair(outer_boundary, hole_boundary, wave_cover));
+                append_candidate(find_closest_boundary_pair(outer_boundary, hole_boundary, wave_cover, effective_minimum_width));
 
                 for (size_t other_hole_idx = hole_idx + 1; other_hole_idx < wave_cover.holes.size(); ++other_hole_idx) {
                     ExPolygon other_hole_boundary;
                     other_hole_boundary.contour = wave_cover.holes[other_hole_idx];
-                    append_candidate(find_closest_boundary_pair(hole_boundary, other_hole_boundary, wave_cover));
+                    append_candidate(find_closest_boundary_pair(hole_boundary, other_hole_boundary, wave_cover, effective_minimum_width));
                 }
             }
         }
@@ -326,10 +336,13 @@ Polygons generate_narrow_split_slits(const ExPolygon &wave_cover, coord_t wave_s
     if (candidates.empty())
         return {};
 
-    std::sort(candidates.begin(), candidates.end(), [](const NarrowSplitCandidate &lhs, const NarrowSplitCandidate &rhs) {
+    std::stable_sort(candidates.begin(), candidates.end(), [](const NarrowSplitCandidate &lhs, const NarrowSplitCandidate &rhs) {
         return lhs.distance_sq < rhs.distance_sq;
     });
 
+    // Closest candidates first; one near the midpoint of a kept slit is a
+    // duplicate. The slit is only built, which takes a boolean operation on the
+    // whole cover per attempt, for a candidate that is not a duplicate.
     Polygons slits;
     std::vector<Point> kept_midpoints;
     for (NarrowSplitCandidate &candidate : candidates) {
@@ -344,8 +357,12 @@ Polygons generate_narrow_split_slits(const ExPolygon &wave_cover, coord_t wave_s
         if (duplicate)
             continue;
 
+        Polygon slit = make_effective_split_slit(wave_cover, candidate.a, candidate.b, wave_spacing + slit_extension, slit_half_width, wave_spacing);
+        if (! slit.is_valid())
+            continue;
+
         kept_midpoints.push_back(candidate.midpoint);
-        slits.push_back(std::move(candidate.slit));
+        slits.push_back(std::move(slit));
     }
 
     return slits.empty() ? Polygons{} : union_(slits);
@@ -411,12 +428,13 @@ void append_shell_perimeters(ExtrusionPaths &overhang_region,
                              int             outer_perimeter_count,
                              coord_t         perimeter_spacing,
                              const Flow     &perimeter_flow,
-                             double          scaled_resolution)
+                             double          scaled_resolution,
+                             double          arc_tolerance)
 {
     if (outer_perimeter_count <= 0)
         return;
 
-    Polygons shell_centerline = shrink(overhang_to_cover, std::max<coord_t>(1, perimeter_flow.scaled_width() / 2), jtRound, 0.);
+    Polygons shell_centerline = shrink(overhang_to_cover, std::max<coord_t>(1, perimeter_flow.scaled_width() / 2), jtRound, arc_tolerance);
     for (int i = 0; i < outer_perimeter_count && ! shell_centerline.empty(); ++i) {
         Polylines shell_loops = to_polylines(shell_centerline);
         for (Polyline &loop : shell_loops)
@@ -429,7 +447,7 @@ void append_shell_perimeters(ExtrusionPaths &overhang_region,
             extrusion_paths_append(overhang_region, shell_loops, erOverhangPerimeter,
                                    perimeter_flow.mm3_per_mm(), perimeter_flow.width(), perimeter_flow.height());
 
-        shell_centerline = shrink(shell_centerline, perimeter_spacing, jtRound, 0.);
+        shell_centerline = shrink(shell_centerline, perimeter_spacing, jtRound, arc_tolerance);
     }
 }
 
@@ -731,6 +749,12 @@ std::tuple<std::vector<ExtrusionPaths>, Polygons> generate(
     const coord_t perimeter_overlap  = std::max<coord_t>(0, wave_perimeter_overlap > 0. ? coord_t(scale_(wave_perimeter_overlap)) : 0);
     const coord_t wave_spacing       = std::max<coord_t>(1, wave_line_spacing > 0. ? coord_t(scale_(wave_line_spacing)) : base_spacing);
     const coord_t min_wave_width     = std::max<coord_t>(0, minimum_wave_width > 0. ? coord_t(scale_(minimum_wave_width)) : 0);
+    // Arc tolerance of the rounded offsets that shape the wave fronts. Passing 0
+    // means Clipper's 0.25 scaled units (0.25 nm), so every rounded corner gets
+    // hundreds of points that the front simplification below removes again, and
+    // the narrow split search compares each of them against the other boundaries
+    // (a perforated plate over air took minutes). Match the front simplification.
+    const double  arc_tolerance      = std::max(std::min(0.05 * double(wave_spacing), scaled_resolution), double(SCALED_EPSILON));
 
     // Corner-aware spacing taper parameters. The master gate is the user-facing
     // toggle: when corner_taper_enable is false the rest is ignored and the
@@ -784,8 +808,8 @@ std::tuple<std::vector<ExtrusionPaths>, Polygons> generate(
     for (const ExPolygon &overhang : union_ex(to_expolygons(inset_overhang_area))) {
         Polygons overhang_to_cover = to_polygons(overhang);
         Polygons wave_cover_area   = additional_shell_count > 0 ?
-            shrink(overhang_to_cover, std::max<coord_t>(0, shell_inner_edge - perimeter_overlap), jtRound, 0.) :
-            expand(overhang_to_cover, perimeter_overlap, jtRound, 0.);
+            shrink(overhang_to_cover, std::max<coord_t>(0, shell_inner_edge - perimeter_overlap), jtRound, arc_tolerance) :
+            expand(overhang_to_cover, perimeter_overlap, jtRound, arc_tolerance);
 
         // Corner-influence mask for this overhang. Detected from the overhang
         // contour (the free-air boundary), then dilated into a disk union.
@@ -808,7 +832,7 @@ std::tuple<std::vector<ExtrusionPaths>, Polygons> generate(
 
         for (const ExPolygon &wave_cover : union_ex(to_expolygons(wave_cover_area))) {
             ExPolygons split_wave_covers = { wave_cover };
-            if (Polygons split_slits = generate_narrow_split_slits(wave_cover, wave_spacing, min_wave_width); ! split_slits.empty())
+            if (Polygons split_slits = generate_narrow_split_slits(wave_cover, wave_spacing, min_wave_width, arc_tolerance); ! split_slits.empty())
                 split_wave_covers = union_ex(diff_ex(ExPolygons{ wave_cover }, split_slits));
 
             const Polygons &full_seed_cover_polygons = additional_shell_count > 0 ? overhang_to_cover : to_polygons(wave_cover);
@@ -822,14 +846,14 @@ std::tuple<std::vector<ExtrusionPaths>, Polygons> generate(
                 if (seeds.empty())
                     continue;
 
-                Polygons trim_boundary = shrink(wave_cover_polygons, std::max<coord_t>(1, wave_flow.scaled_width() / 2), jtRound, 0.);
+                Polygons trim_boundary = shrink(wave_cover_polygons, std::max<coord_t>(1, wave_flow.scaled_width() / 2), jtRound, arc_tolerance);
                 if (trim_boundary.empty())
                     trim_boundary = shrink(wave_cover_polygons, 0.1 * base_spacing);
                 if (trim_boundary.empty())
                     trim_boundary = wave_cover_polygons;
 
                 const coord_t seed_offset = additional_shell_count > 0 ? shell_inner_edge + seed_expansion : seed_expansion;
-                Polygons accumulated_region = intersection(offset(seeds, float(seed_offset), jtRound, 0., etOpenRound), wave_cover_polygons);
+                Polygons accumulated_region = intersection(offset(seeds, float(seed_offset), jtRound, arc_tolerance, etOpenRound), wave_cover_polygons);
                 if (accumulated_region.empty())
                     continue;
 
@@ -856,7 +880,7 @@ std::tuple<std::vector<ExtrusionPaths>, Polygons> generate(
                         for (int sub = 1; sub < taper_substeps; ++sub) {
                             const coord_t sub_offset = coord_t(std::int64_t(sub) * std::int64_t(wave_spacing_corner));
                             Polygons sub_region = intersection(
-                                offset(accumulated_region, float(sub_offset), jtRound, 0.),
+                                offset(accumulated_region, float(sub_offset), jtRound, arc_tolerance),
                                 wave_cover_polygons);
                             if (sub_region.empty()) continue;
                             Polylines sub_fronts = intersection_pl(to_polylines(sub_region), trim_boundary);
@@ -873,7 +897,7 @@ std::tuple<std::vector<ExtrusionPaths>, Polygons> generate(
                         }
                     }
 
-                    Polygons next_region = intersection(offset(accumulated_region, float(wave_spacing), jtRound, 0.), wave_cover_polygons);
+                    Polygons next_region = intersection(offset(accumulated_region, float(wave_spacing), jtRound, arc_tolerance), wave_cover_polygons);
                     if (next_region.empty())
                         break;
 
@@ -912,7 +936,7 @@ std::tuple<std::vector<ExtrusionPaths>, Polygons> generate(
                             filled_overhang_region,
                             additional_shell_count > 0 ?
                                 intersection(
-                                    expand(accumulated_region, std::max<coord_t>(0, shell_inner_edge - perimeter_overlap), jtRound, 0.),
+                                    expand(accumulated_region, std::max<coord_t>(0, shell_inner_edge - perimeter_overlap), jtRound, arc_tolerance),
                                     overhang_to_cover) :
                                 accumulated_region);
                     }
@@ -924,7 +948,7 @@ std::tuple<std::vector<ExtrusionPaths>, Polygons> generate(
             std::remove_if(overhang_region.begin(), overhang_region.end(), [](const ExtrusionPath &path) { return path.empty(); }),
             overhang_region.end());
         filled_overhang_region = union_(filled_overhang_region);
-        append_shell_perimeters(overhang_region, filled_overhang_region, additional_shell_count, base_spacing, overhang_flow, scaled_resolution);
+        append_shell_perimeters(overhang_region, filled_overhang_region, additional_shell_count, base_spacing, overhang_flow, scaled_resolution, arc_tolerance);
         if (! filled_overhang_region.empty())
             append(filled_area, filled_overhang_region);
         if (overhang_region.empty())
