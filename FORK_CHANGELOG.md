@@ -11,10 +11,16 @@ same as upstream's.
 
 - **Auto-save project.** Preferences, next to the crash-recovery backup: saves a project that already has a file
   every few minutes when it has unsaved changes. On by default, every 5 minutes.
-- **Part fan speed by overhang angle.** Filament > Cooling: a toggle and four fan speeds, one per overhang band.
 - **Pause before an object in the middle of a layer.** A per-object setting: pause right before that object prints
   at the given heights, to drop in magnets or nuts while the other objects carry on.
 - **Lower nozzle temperature for bridges and for short layers.** Two filament toggles, each with its own drop.
+
+## 2026-12-06: new features
+
+- **Part fan speed by overhang angle** (off by default). Filament > Cooling > "Overhang fan speed by overhang
+  angle", with four speeds for the overhang bands 10-25%, 25-50%, 50-75% and 75-100% unsupported (defaults 40, 60,
+  80 and 100%). Bridges keep the single overhang fan speed; walls printed over nothing take the steepest band; the
+  wave overhang fan still wins. With the toggle off the G-code is unchanged. Upstream request #7026. (13c716f08)
 
 ## 2026-12-06: bug hunt, round 4
 
