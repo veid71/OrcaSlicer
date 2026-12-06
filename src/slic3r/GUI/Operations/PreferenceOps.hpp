@@ -99,7 +99,7 @@ Outcome<PreferenceChanges> set_preferences(const std::map<std::string, nlohmann:
 
 // What changing `key` does in the app beyond storing it, as its control in the Preferences dialog does it, with the new
 // value read from the app configuration: the preview's look, the sidebar's preset lists and height, the mode the
-// settings show, the backup timer, the log level, the theme, the preset sync started or stopped, stealth mode's sign-out
+// settings show, the backup timer, the project auto-save timer, the log level, the theme, the preset sync started or stopped, stealth mode's sign-out
 // of the cloud accounts, the downloads folder an open Preferences dialog shows. The
 // dialog's controls and set_preferences() both call it once the value is stored; the dialog's own controls that follow a
 // value (a field enabled with its checkbox) stay the dialog's. A key with no effect does nothing. UI thread.

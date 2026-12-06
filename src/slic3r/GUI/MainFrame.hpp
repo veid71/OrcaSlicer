@@ -33,6 +33,7 @@
 #include "GUI_Utils.hpp"
 #include "Event.hpp"
 #include "IdleScheduler.hpp"
+#include "ProjectAutoSave.hpp"
 #include "wxExtensions.hpp"
 
 
@@ -168,6 +169,7 @@ class MainFrame : public DPIFrame
     bool     m_loaded {false};
     wxTimer* m_reset_title_text_colour_timer{ nullptr };
     IdleScheduler         m_idle;
+    ProjectAutoSave       m_auto_save;
     bool                  m_prebuild_started{ false };
     // Loads the Prepare canvas's GL resources while its page is hidden.
     class GLResourcesPrebuild : public LazyBase
@@ -483,6 +485,8 @@ public:
     // Builds the lazy tab pages while the user is idle; post_init() calls it once.
     void        prebuild_pages_when_idle();
     bool        prebuild_pending() const { return m_idle.pending(); }
+    // Saves the project every few minutes while its preference is on; apply_settings() after a change to it.
+    ProjectAutoSave& project_auto_save() { return m_auto_save; }
     bool        Show(bool show = true) override;
     int         get_calibration_curr_tab();
     void        select_view(const std::string& direction);

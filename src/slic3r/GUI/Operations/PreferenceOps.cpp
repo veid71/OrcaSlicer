@@ -14,6 +14,7 @@
 #include "slic3r/GUI/Mcp/McpOptions.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/Preferences.hpp"
+#include "slic3r/GUI/ProjectAutoSave.hpp"
 #include "slic3r/GUI/WebViewDialog.hpp"
 #include "slic3r/plugin/host/PluginPages.hpp"
 
@@ -212,6 +213,16 @@ std::vector<Preference> build_table()
     Preference& backup_interval = t.number("backup_interval", L("Auto backup"), 0, std::nullopt, {L("The period of backup in seconds.")});
     backup_interval.unit        = L("sec");
     backup_interval.own_row     = true;
+    // The checkbox and the interval's field share a row.
+    t.checkbox(AUTO_SAVE_PROJECT_KEY, L("Auto-save project"),
+               {L("Save the open project to its file every few minutes, so a crash or a forgotten save loses little."),
+                L("Only a project that already has a file is saved, and that file is overwritten as Save does. An untitled "
+                  "project is never saved automatically.")})
+        .own_row = true;
+    Preference& auto_save_interval = t.number(AUTO_SAVE_PROJECT_INTERVAL_KEY, L("Auto-save project"), AUTO_SAVE_INTERVAL_MIN,
+                                              AUTO_SAVE_INTERVAL_MAX, {L("Minutes between automatic saves of the project.")});
+    auto_save_interval.unit    = L("minutes");
+    auto_save_interval.own_row = true;
     t.checkbox("export_sources_full_pathnames", L("Store full source file paths in projects"),
                {L("If enabled, saved projects store the absolute path to imported source files (STEP/STL/...), so "
                   "\"Reload from disk\" still works when the source file is kept in a different folder than the project. "
@@ -894,6 +905,9 @@ void apply_preference(const std::string& key)
         long interval = 0;
         wxString::FromUTF8(config.get(key)).ToLong(&interval);
         Slic3r::set_backup_interval(config.get_bool("backup_switch") ? interval : 0);
+    } else if (key == AUTO_SAVE_PROJECT_KEY || key == AUTO_SAVE_PROJECT_INTERVAL_KEY) {
+        if (app.mainframe != nullptr)
+            app.mainframe->project_auto_save().apply_settings();
     } else if (key == "download_path") {
         // The open Preferences dialog shows the folder in its row. Its Browse button is what reaches it: a call that
         // writes the folder cannot run while the dialog, which is modal, is open.

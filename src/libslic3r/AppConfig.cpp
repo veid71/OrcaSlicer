@@ -666,6 +666,12 @@ void AppConfig::set_defaults()
         set("backup_interval", "10");
     }
 
+    // Saves a project that has a file to that file every few minutes (GUI ProjectAutoSave).
+    if (get("auto_save_project").empty())
+        set_bool("auto_save_project", true);
+    if (get("auto_save_project_interval").empty())
+        set("auto_save_project_interval", "5");
+
     if (get("curr_bed_type").empty()) {
         set("curr_bed_type", "1");
     }

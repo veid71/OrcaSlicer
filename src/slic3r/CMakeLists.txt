@@ -583,6 +583,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/PresetHints.cpp
     GUI/PresetHints.hpp
     GUI/PreviewFrameRateMonitor.hpp
+    GUI/ProjectAutoSave.cpp
+    GUI/ProjectAutoSave.hpp
     GUI/PrimitiveSizeDialog.cpp
     GUI/PrimitiveSizeDialog.hpp
     GUI/PrinterCloudAuthDialog.cpp

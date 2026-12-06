@@ -452,6 +452,13 @@ public:
     void load_project(wxString const & filename = "", wxString const & originfile = "-");
     // `path` saves there without asking (automation); empty keeps the interactive behaviour.
     int save_project(bool saveAs = false, const wxString& path = {});
+    enum class QuietSaveResult { Saved, NeedsConfirmation, Failed };
+    // Saves the project to its own file as Save does - the same file and contents, the dirty flag cleared - but shows
+    // no dialog: NeedsConfirmation, writing nothing, where Save would ask first (an untitled project, settings that
+    // refer to plugins that can't be identified), Failed where writing the file failed. For the project auto-save.
+    QuietSaveResult save_project_quietly();
+    // Whether a project file is being written, so that a save started from a nested event loop can wait.
+    bool is_saving_project() const;
     //BBS download project by project id
     void import_model_id(wxString download_info);
     void download_project(const wxString& project_id);
@@ -1333,6 +1340,9 @@ private:
     int m_check_status = 0; // 0 not check, 1 check success, 2 check failed
     bool m_b_plate_toolbar_image_dirty{ true };
     unsigned m_plate_toolbar_image_version{ 0 };
+
+    // Writes the project to `filename` and marks it saved: Save once it has the file and the user's go-ahead.
+    bool write_project_file(const wxString& filename);
 
     void suppress_snapshots();
     void allow_snapshots();

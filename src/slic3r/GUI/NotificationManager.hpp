@@ -203,6 +203,10 @@ enum class NotificationType
     // One aggregate notice that installed OrcaCloud plugins have updates. "More" opens the
     // Plugins dialog, where the updates can be installed.
     OrcaCloudPluginUpdateAvailable,
+    // A project auto-save wrote the project file; fades out. One at a time.
+    ProjectAutoSaved,
+    // A project auto-save could not write the file, or would have had to ask first. Shown once until a save succeeds.
+    ProjectAutoSaveFailed,
     NotificationTypeCount
 
 };

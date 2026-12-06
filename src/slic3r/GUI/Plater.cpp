@@ -7347,6 +7347,9 @@ struct Plater::priv
 
     MenuFactory menus;
 
+    // export_3mf() calls running, more than one where a nested event loop started another
+    int project_writes = 0;
+
     SelectMachineDialog* m_select_machine_dlg = nullptr;
     SendMultiMachinePage* m_send_multi_dlg = nullptr;
     SendToPrinterDialog* m_send_to_sdcard_dlg = nullptr;
@@ -17086,6 +17089,27 @@ int Plater::save_project(bool saveAs, const wxString& path)
     if (!confirm_save_with_unresolved_plugins(this, full_config, SaveSubject::Project))
         return wxID_CANCEL;
 
+    if (!write_project_file(filename)) {
+        MessageDialog(this, _L("Failed to save the project.\nPlease check whether the folder exists online or if other programs have the project file open."),
+            _L("Save project"), wxOK | wxICON_WARNING).ShowModal();
+        return wxID_CANCEL;
+    }
+    return wxID_YES;
+}
+
+Plater::QuietSaveResult Plater::save_project_quietly()
+{
+    // Where Save would ask first - for a file, or whether to drop unidentified plugin references - nothing is written.
+    const wxString filename = get_project_filename(".3mf");
+    if (filename.IsEmpty() || has_unresolved_plugin_capabilities(wxGetApp().preset_bundle->full_config_secure()))
+        return QuietSaveResult::NeedsConfirmation;
+    return write_project_file(filename) ? QuietSaveResult::Saved : QuietSaveResult::Failed;
+}
+
+bool Plater::is_saving_project() const { return p->project_writes > 0; }
+
+bool Plater::write_project_file(const wxString& filename)
+{
     //BBS export 3mf without gcode
     auto save_strategy = SaveStrategy::SplitModel | SaveStrategy::ShareMesh;
     bool full_pathnames = wxGetApp().app_config->get_bool("export_sources_full_pathnames");
@@ -17098,11 +17122,8 @@ int Plater::save_project(bool saveAs, const wxString& path)
         ctx.code = Slic3r::LifecycleEvtCode::Ok;
         Slic3r::fire_lifecycle_event(Slic3r::LifecycleEvent::ProjectBeforeSave, ctx);
     }
-    if (export_3mf(into_path(filename), save_strategy) < 0) {
-        MessageDialog(this, _L("Failed to save the project.\nPlease check whether the folder exists online or if other programs have the project file open."),
-            _L("Save project"), wxOK | wxICON_WARNING).ShowModal();
-        return wxID_CANCEL;
-    }
+    if (export_3mf(into_path(filename), save_strategy) < 0)
+        return false;
     {
         Slic3r::LifecycleEventContext ctx;
         ctx.name = into_u8(filename);
@@ -17131,7 +17152,7 @@ int Plater::save_project(bool saveAs, const wxString& path)
     catch (...) {}
 
     update_title_dirty_status();
-    return wxID_YES;
+    return true;
 }
 
 //BBS import model by model id
@@ -21485,6 +21506,9 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
 
     if (output_path.empty())
         return -1;
+
+    ++p->project_writes;
+    ScopeGuard end_write([this] { --p->project_writes; });
 
     bool export_config = true;
     wxString path = from_path(output_path);

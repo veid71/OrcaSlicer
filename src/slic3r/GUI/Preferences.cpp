@@ -1,4 +1,5 @@
 #include "Preferences.hpp"
+#include "ProjectAutoSave.hpp"
 #include "ToolbarCustomizeDialog.hpp"
 #include "slic3r/plugin/host/PluginPages.hpp"
 #include "CloudProvider.hpp"
@@ -1030,6 +1031,62 @@ wxBoxSizer *PreferencesDialog::create_item_backup(wxString title, wxString toolt
     input->Refresh();
 
     m_backup_interval_textinput = input;
+    return m_sizer;
+}
+
+wxBoxSizer *PreferencesDialog::create_item_auto_save(wxString title, wxString tooltip)
+{
+    wxBoxSizer *m_sizer = create_item_label(title, tooltip);
+
+    auto checkbox = new ::CheckBox(m_parent);
+    checkbox->SetValue(app_config->get_bool(AUTO_SAVE_PROJECT_KEY));
+    checkbox->SetToolTip(tooltip);
+    checkbox->SetName(AUTO_SAVE_PROJECT_KEY);
+
+    const Ops::Preference& interval = preference(AUTO_SAVE_PROJECT_INTERVAL_KEY);
+    auto input = new ::TextInput(m_parent, wxEmptyString, translated(interval.unit), wxEmptyString, wxDefaultPosition,
+                                 wxSize(FromDIP(120), -1), wxTE_PROCESS_ENTER);
+    StateColor input_bg(std::pair<wxColour, int>(wxColour("#F0F0F1"), StateColor::Disabled), std::pair<wxColour, int>(*wxWHITE, StateColor::Enabled));
+    input->SetBackgroundColor(input_bg);
+    input->GetTextCtrl()->SetValue(wxString::Format("%d", project_auto_save_interval(app_config->get(AUTO_SAVE_PROJECT_INTERVAL_KEY))));
+    input->GetTextCtrl()->SetValidator(wxTextValidator(wxFILTER_DIGITS));
+    input->SetToolTip(tooltip_of(interval));
+    input->SetName(AUTO_SAVE_PROJECT_INTERVAL_KEY);
+
+    m_sizer->Add(checkbox, 0, wxALIGN_CENTER);
+    m_sizer->Add(input   , 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(5));
+
+    // The field shows the interval the timer runs with: out of range or empty, it is put back in range.
+    auto commit_interval = [this, input]() {
+        const wxString value = wxString::Format("%d", project_auto_save_interval(into_u8(input->GetTextCtrl()->GetValue())));
+        if (input->GetTextCtrl()->GetValue() != value)
+            input->GetTextCtrl()->SetValue(value);
+        if (app_config->get(AUTO_SAVE_PROJECT_INTERVAL_KEY) == into_u8(value))
+            return;
+        app_config->set(AUTO_SAVE_PROJECT_INTERVAL_KEY, into_u8(value));
+        app_config->save();
+        Ops::apply_preference(AUTO_SAVE_PROJECT_INTERVAL_KEY);
+    };
+    input->GetTextCtrl()->Bind(wxEVT_TEXT_ENTER, [commit_interval](wxCommandEvent &e) {
+        commit_interval();
+        e.Skip();
+    });
+    input->GetTextCtrl()->Bind(wxEVT_KILL_FOCUS, [commit_interval](wxFocusEvent &e) {
+        commit_interval();
+        e.Skip();
+    });
+
+    checkbox->Bind(wxEVT_TOGGLEBUTTON, [this, checkbox, input](wxCommandEvent &e) {
+        app_config->set_bool(AUTO_SAVE_PROJECT_KEY, checkbox->GetValue());
+        app_config->save();
+        Ops::apply_preference(AUTO_SAVE_PROJECT_KEY);
+        input->Enable(checkbox->GetValue());
+        input->Refresh();
+        e.Skip();
+    });
+
+    input->Enable(checkbox->GetValue());
+    input->Refresh();
     return m_sizer;
 }
 
@@ -2264,6 +2321,8 @@ wxBoxSizer* PreferencesDialog::create_own_row(wxFlexGridSizer* g_sizer, const Op
         return create_item_mcp_port(label, tooltip);
     if (p.key == "backup_switch")
         return create_item_backup(label, tooltip);
+    if (p.key == AUTO_SAVE_PROJECT_KEY)
+        return create_item_auto_save(label, tooltip);
     if (p.key == "max_recent_count")
         return create_item_input(label, "", tooltip, p.key, [key = p.key](wxString) { Ops::apply_preference(key); });
     if (p.key == "download_path")
@@ -2282,7 +2341,8 @@ wxBoxSizer* PreferencesDialog::create_own_row(wxFlexGridSizer* g_sizer, const Op
             levels.push_back(translated(choice.second));
         return create_item_loglevel_combobox(label, tooltip, levels);
     }
-    // backup_interval and auto_slice_change_delay_seconds have their fields in their checkboxes' rows.
+    // backup_interval, auto_save_project_interval and auto_slice_change_delay_seconds have their fields in their
+    // checkboxes' rows.
     return nullptr;
 }
 
