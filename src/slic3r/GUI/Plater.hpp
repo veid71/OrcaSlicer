@@ -452,11 +452,17 @@ public:
     void load_project(wxString const & filename = "", wxString const & originfile = "-");
     // `path` saves there without asking (automation); empty keeps the interactive behaviour.
     int save_project(bool saveAs = false, const wxString& path = {});
-    enum class QuietSaveResult { Saved, NeedsConfirmation, Failed };
+    enum class QuietSaveResult { Saved, NotOwnFile, NeedsConfirmation, Failed };
     // Saves the project to its own file as Save does - the same file and contents, the dirty flag cleared - but shows
-    // no dialog: NeedsConfirmation, writing nothing, where Save would ask first (an untitled project, settings that
-    // refer to plugins that can't be identified), Failed where writing the file failed. For the project auto-save.
+    // no dialog: NotOwnFile, writing nothing, where the project file is not one Orca opened as a project or wrote
+    // itself (see is_project_file_own()); NeedsConfirmation, writing nothing, where Save would ask first (an untitled
+    // project, settings that refer to plugins that can't be identified); Failed where writing the file failed. For the
+    // project auto-save.
     QuietSaveResult save_project_quietly();
+    // Whether the project file was opened as an Orca or BambuStudio project with its settings, or last written by Save
+    // or Save As. False for a 3MF opened as a model: geometry only, from another slicer, or downloaded; only an explicit
+    // Save overwrites those.
+    bool is_project_file_own() const;
     // Whether a project file is being written, so that a save started from a nested event loop can wait.
     bool is_saving_project() const;
     //BBS download project by project id
@@ -550,7 +556,7 @@ public:
 
     // BBS: restore
     std::vector<size_t> load_files(const std::vector<boost::filesystem::path>& input_files, LoadStrategy strategy = LoadStrategy::LoadModel | LoadStrategy::LoadConfig,  bool ask_multi = false, bool* published_out = nullptr,
-                                   const std::function<void()>& before_publish = nullptr);
+                                   const std::function<void()>& before_publish = nullptr, bool* config_loaded_out = nullptr);
     // to be called on drag and drop
     bool load_files(const wxArrayString& filenames);
 

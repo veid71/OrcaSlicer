@@ -19,6 +19,7 @@ struct ProjectAutoSaveState
 {
     bool enabled      = false; // the "Auto-save project" preference
     bool has_file     = false; // the project was loaded from or saved to a project file, so Save writes it without asking
+    bool own_file     = false; // that file was opened as an Orca project or written by Save: not a 3MF opened as a model
     bool preview_only = false; // a G-code file or an exported .gcode.3mf is shown, which Save does not write
     bool dirty        = false; // the project has changes Save would write
     bool modal_open   = false; // a modal dialog, native or not, or a nested event loop is running
@@ -29,7 +30,8 @@ struct ProjectAutoSaveState
 enum class ProjectAutoSaveAction
 {
     Save,    // save now
-    Nothing, // nothing the auto-save may save: an untitled, clean or preview-only project, or the preference is off
+    Nothing, // nothing the auto-save may save: an untitled, clean or preview-only project, a file opened as a model, or
+             // the preference is off
     Later,   // a save is due but the user is busy or another save runs: the next tick tries again
 };
 

@@ -7349,6 +7349,10 @@ struct Plater::priv
 
     // export_3mf() calls running, more than one where a nested event loop started another
     int project_writes = 0;
+    // The project file was opened as an Orca or BambuStudio project with its settings, or written by Save or Save As:
+    // the project auto-save may overwrite it. Every set_project_filename() clears it; the loads and saves that make the
+    // file the project's own set it afterwards.
+    bool project_file_is_own = false;
 
     SelectMachineDialog* m_select_machine_dlg = nullptr;
     SendMultiMachinePage* m_send_multi_dlg = nullptr;
@@ -15210,6 +15214,7 @@ void Plater::priv::update_title_dirty_status()
 
 void Plater::priv::set_project_filename(const wxString& filename)
 {
+    project_file_is_own = false;
     boost::filesystem::path full_path = into_path(filename);
     boost::filesystem::path ext = full_path.extension();
     //if (boost::iequals(ext.string(), ".amf")) {
@@ -16985,8 +16990,9 @@ void Plater::load_project(wxString const& filename2,
         input_paths.push_back(into_u8(originfile));
 
     bool loaded_published   = false;
+    bool config_loaded      = false;
     std::vector<size_t> res = load_files(input_paths, strategy, false, &loaded_published,
-                                         replace_when_ready ? replace_project : std::function<void()>());
+                                         replace_when_ready ? replace_project : std::function<void()>(), &config_loaded);
     // The import was cancelled or failed before the project was replaced.
     if (!snapshot)
         return;
@@ -17001,6 +17007,10 @@ void Plater::load_project(wxString const& filename2,
     if (loaded && !loaded_published && (load_restore || !(strategy & LoadStrategy::Silence))) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << " call set_project_filename: " << (load_restore ? originfile : filename);
         p->set_project_filename(load_restore ? originfile : filename);
+        // Opened as a project with its own settings, not as a model: geometry only, another slicer's 3MF or a CAD 3MF
+        // load no project config. A restored backup is always an Orca project whatever the original file was, so it
+        // is not known to be one: the next Save makes it so.
+        p->project_file_is_own = config_loaded && !load_restore;
         if (load_restore && originfile.IsEmpty()) {
         p->set_project_name(_L("Untitled"));
         }
@@ -17103,6 +17113,9 @@ int Plater::save_project(bool saveAs, const wxString& path)
 
 Plater::QuietSaveResult Plater::save_project_quietly()
 {
+    // A 3MF opened as a model is overwritten only by an explicit Save.
+    if (!p->project_file_is_own)
+        return QuietSaveResult::NotOwnFile;
     // Where Save would ask first - for a file, or whether to drop unidentified plugin references - nothing is written.
     const wxString filename = get_project_filename(".3mf");
     if (filename.IsEmpty() || has_unresolved_plugin_capabilities(wxGetApp().preset_bundle->full_config_secure()))
@@ -17111,6 +17124,8 @@ Plater::QuietSaveResult Plater::save_project_quietly()
 }
 
 bool Plater::is_saving_project() const { return p->project_writes > 0; }
+
+bool Plater::is_project_file_own() const { return p->project_file_is_own; }
 
 bool Plater::write_project_file(const wxString& filename)
 {
@@ -17138,6 +17153,7 @@ bool Plater::write_project_file(const wxString& filename)
     Slic3r::remove_backup(model(), false);
 
     p->set_project_filename(filename);
+    p->project_file_is_own = true;
     BOOST_LOG_TRIVIAL(trace) << __FUNCTION__ << __LINE__ << " call set_project_filename: " << filename;
 
     up_to_date(true, false);
@@ -19315,7 +19331,7 @@ void Plater::force_update_all_plate_thumbnails()
 
 // BBS: backup
 std::vector<size_t> Plater::load_files(const std::vector<fs::path>& input_files, LoadStrategy strategy, bool ask_multi, bool* published_out,
-                                       const std::function<void()>& before_publish) {
+                                       const std::function<void()>& before_publish, bool* config_loaded_out) {
     auto reset_load_state = [this]() {
         //BBS: wish to reset state when load a new file
         p->m_slice_all_only_has_gcode = false;
@@ -19335,6 +19351,8 @@ std::vector<size_t> Plater::load_files(const std::vector<fs::path>& input_files,
     std::vector<size_t> result = p->load_files(input_files, strategy, ask_multi, published_out, &config_loaded, publish);
     if (config_loaded && !is_loading_project())
         normalize_bed_types(false);
+    if (config_loaded_out != nullptr)
+        *config_loaded_out = config_loaded;
     return result;
 }
 
@@ -21755,6 +21773,8 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
         if (!(store_params.strategy & SaveStrategy::Silence)) {
             // Success
             p->set_project_filename(path);
+            // Written as an Orca project, by Save or Save As.
+            p->project_file_is_own = true;
             BOOST_LOG_TRIVIAL(trace) << __FUNCTION__ << __LINE__ << " call set_project_filename: " << path;
         }
     }

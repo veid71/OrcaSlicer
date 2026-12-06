@@ -35,8 +35,9 @@ namespace Slic3r { namespace GUI {
 
 ProjectAutoSaveAction project_auto_save_action(const ProjectAutoSaveState& state)
 {
-    // Only a project Save writes without asking: never an untitled one, which would need a Save As dialog.
-    if (!state.enabled || !state.has_file || state.preview_only || !state.dirty)
+    // Only a project Save writes without asking: never an untitled one, which would need a Save As dialog. A 3MF opened
+    // as a model - geometry only, from another slicer, downloaded - is overwritten only by an explicit Save.
+    if (!state.enabled || !state.has_file || !state.own_file || state.preview_only || !state.dirty)
         return ProjectAutoSaveAction::Nothing;
     if (state.modal_open || state.interacting || state.saving)
         return ProjectAutoSaveAction::Later;
@@ -146,6 +147,7 @@ void ProjectAutoSave::on_tick()
     ProjectAutoSaveState state;
     state.enabled      = wxGetApp().app_config->get_bool(AUTO_SAVE_PROJECT_KEY);
     state.has_file     = !plater->get_project_filename(".3mf").IsEmpty();
+    state.own_file     = plater->is_project_file_own();
     state.preview_only = plater->only_gcode_mode() || plater->using_exported_file();
     state.dirty        = plater->is_project_dirty();
     state.modal_open   = modal_open(*frame);
@@ -171,6 +173,10 @@ void ProjectAutoSave::on_tick()
         if (NotificationManager* nm = notifications())
             nm->push_notification(NotificationType::ProjectAutoSaved, NotificationManager::NotificationLevel::RegularNotificationLevel,
                                   _u8L("Project saved automatically."));
+        break;
+    case Plater::QuietSaveResult::NotOwnFile:
+        // Checked above already; nothing to tell the user, who saves such a file from the File menu.
+        BOOST_LOG_TRIVIAL(info) << "Project auto-save: not saving " << into_u8(file) << ", which was not opened as a project";
         break;
     case Plater::QuietSaveResult::NeedsConfirmation:
         BOOST_LOG_TRIVIAL(info) << "Project auto-save: Save would ask first, not saving " << into_u8(file);

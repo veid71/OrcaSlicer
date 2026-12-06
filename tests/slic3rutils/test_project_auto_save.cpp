@@ -18,6 +18,7 @@ ProjectAutoSaveState ready()
     ProjectAutoSaveState state;
     state.enabled  = true;
     state.has_file = true;
+    state.own_file = true;
     state.dirty    = true;
     return state;
 }
@@ -32,12 +33,13 @@ TEST_CASE("a changed project with a file and nothing in the way is saved", "[Pro
 TEST_CASE("a project the auto-save may not or need not save is left alone", "[ProjectAutoSave]")
 {
     ProjectAutoSaveState state = ready();
-    const int            which = GENERATE(0, 1, 2, 3);
+    const int            which = GENERATE(0, 1, 2, 3, 4);
     switch (which) {
     case 0: state.enabled = false; break;     // the preference is off
     case 1: state.has_file = false; break;    // untitled: Save would ask for a file
     case 2: state.preview_only = true; break; // a G-code preview, which Save does not write
     case 3: state.dirty = false; break;       // nothing changed since the last save
+    case 4: state.own_file = false; break;    // a 3MF opened as a model, which only an explicit Save overwrites
     }
     INFO("case " << which);
     CHECK(project_auto_save_action(state) == ProjectAutoSaveAction::Nothing);
