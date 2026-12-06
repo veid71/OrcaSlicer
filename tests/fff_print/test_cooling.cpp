@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
@@ -880,4 +881,125 @@ TEST_CASE("Wave overhang temperature override wins over the temperature drops", 
             temperatures.push_back(std::atoi(line.c_str() + 6));
     CHECK(temperatures == std::vector<int>{ 210, 180, 220, 210, 200, 210 });
     CHECK(gcode.find(";_BRIDGE_TEMP_DROP") == std::string::npos);
+}
+
+// The S values of the nozzle temperature lines (M104, or G10 for RepRapFirmware) in the G-code, in order.
+static std::vector<int> nozzle_temperature_commands(const std::string &gcode, const std::string &prefix = "M104 S")
+{
+    std::vector<int> temperatures;
+    std::istringstream input(gcode);
+    for (std::string line; std::getline(input, line);)
+        if (line.rfind(prefix, 0) == 0)
+            temperatures.push_back(std::atoi(line.c_str() + prefix.size()));
+    return temperatures;
+}
+
+// A layer printing a run of bridges, after the given lines.
+static std::string bridge_layer(const std::string &lines_before)
+{
+    return "G1 X0 Y0 F6000\n" + lines_before +
+           "G1 X20 Y0 E1 F1800\n"
+           ";_BRIDGE_TEMP_DROP_START\n"
+           "G1 X20 Y20 E1 F1800\n"
+           ";_BRIDGE_TEMP_DROP_END\n"
+           "G1 X0 Y20 E1 F1800\n";
+}
+
+// A temperature set in a layer, such as a temperature tower step or a custom G-code, is what the bridge drop lowers
+// from and what its restore sets, on that layer and the layers after it: 230 lowered by 10 is 220, where the
+// filament's 220 would give 210.
+TEST_CASE("Bridge temperature drop lowers the temperature in effect", "[Cooling][TemperatureDrop]")
+{
+    DynamicPrintConfig config = temperature_drop_config();
+    config.set_key_value("bridge_temperature_drop_enable", new ConfigOptionBools{true});
+    config.set_key_value("bridge_temperature_drop", new ConfigOptionInts{10});
+    PrintConfig print_config;
+    print_config.apply(config, true);
+    GCode gcodegen;
+    gcodegen.apply_print_config(print_config);
+    gcodegen.writer().set_extruders({ 0 });
+    CoolingBuffer buffer(gcodegen);
+
+    const std::string tower_layer = buffer.process_layer(bridge_layer("M104 S230\n"), 3, true);
+    CHECK(nozzle_temperature_commands(tower_layer) == std::vector<int>{ 230, 220, 230 });
+    const std::string next_layer = buffer.process_layer(bridge_layer(""), 4, true);
+    CHECK(nozzle_temperature_commands(next_layer) == std::vector<int>{ 220, 230 });
+    CHECK(buffer.restore_nozzle_temperature().empty());
+}
+
+// A heater turned off is neither lowered further nor turned back on by a restore.
+TEST_CASE("Bridge temperature drop leaves a heater turned off alone", "[Cooling][TemperatureDrop]")
+{
+    DynamicPrintConfig config = temperature_drop_config();
+    config.set_key_value("bridge_temperature_drop_enable", new ConfigOptionBools{true});
+    config.set_key_value("bridge_temperature_drop", new ConfigOptionInts{10});
+    PrintConfig print_config;
+    print_config.apply(config, true);
+    GCode gcodegen;
+    gcodegen.apply_print_config(print_config);
+    gcodegen.writer().set_extruders({ 0 });
+    CoolingBuffer buffer(gcodegen);
+
+    const std::string gcode = buffer.process_layer(bridge_layer("M104 S0\n"), 3, true);
+    CHECK(nozzle_temperature_commands(gcode) == std::vector<int>{ 0 });
+    CHECK(buffer.restore_nozzle_temperature().empty());
+}
+
+// A target still lowered after the last layer is restored, once, to the temperature in effect, so the end G-code does
+// not run at it. A 10 degree short layer drop lowers the filament's 220 to 210, and a 230 set in the layer to 220.
+TEST_CASE("A lowered nozzle temperature is restored after the last layer", "[Cooling][TemperatureDrop]")
+{
+    const std::string temperature_line = GENERATE(std::string(""), std::string("M104 S230\n"));
+    CAPTURE(temperature_line);
+    const int base = temperature_line.empty() ? 220 : 230;
+    DynamicPrintConfig config = temperature_drop_config();
+    config.set_key_value("short_layer_temperature_drop_enable", new ConfigOptionBools{true});
+    config.set_key_value("short_layer_temperature_drop", new ConfigOptionInts{10});
+    config.set_key_value("short_layer_temperature_time", new ConfigOptionFloats{1000.});
+    PrintConfig print_config;
+    print_config.apply(config, true);
+    GCode gcodegen;
+    gcodegen.apply_print_config(print_config);
+    gcodegen.writer().set_extruders({ 0 });
+    CoolingBuffer buffer(gcodegen);
+
+    const std::vector<int> temperatures = nozzle_temperature_commands(buffer.process_layer(bridge_layer(temperature_line), 3, true));
+    REQUIRE_FALSE(temperatures.empty());
+    CHECK(temperatures.back() == base - 10);
+    CHECK(nozzle_temperature_commands(buffer.restore_nozzle_temperature()) == std::vector<int>{ base });
+    CHECK(buffer.restore_nozzle_temperature().empty());
+}
+
+// RepRapFirmware sets the nozzle temperature with G10: a G10 with S in the layer is the temperature the drop lowers
+// from, and the drop and its restore are G10 lines too. A G10 without S, such as a standby temperature, is left alone.
+TEST_CASE("Bridge temperature drop follows RepRapFirmware G10 temperatures", "[Cooling][TemperatureDrop]")
+{
+    DynamicPrintConfig config = temperature_drop_config();
+    config.set_deserialize_strict({ { "gcode_flavor", "reprapfirmware" } });
+    config.set_key_value("bridge_temperature_drop_enable", new ConfigOptionBools{true});
+    config.set_key_value("bridge_temperature_drop", new ConfigOptionInts{10});
+    PrintConfig print_config;
+    print_config.apply(config, true);
+    GCode gcodegen;
+    gcodegen.apply_print_config(print_config);
+    gcodegen.writer().set_extruders({ 0 });
+    CoolingBuffer buffer(gcodegen);
+
+    const std::string gcode = buffer.process_layer(bridge_layer("G10 S230\nG10 P0 R200\n"), 3, true);
+    CHECK(nozzle_temperature_commands(gcode, "G10 S") == std::vector<int>{ 230, 220, 230 });
+    CHECK(gcode.find("G10 P0 R200") != std::string::npos);
+    CHECK(gcode.find("M104") == std::string::npos);
+}
+
+// With the 0% threshold the overhang fan cools every outer wall. By degree, the walls that overhang less than 10% take
+// the 10-25% band's 40% (S102), never the 30% single overhang fan speed (S76). A cube's walls do not overhang at all,
+// and its internal bridges are kept at the layer's 20%.
+TEST_CASE("Outer walls under the shallowest overhang band take its fan speed", "[Cooling]")
+{
+    DynamicPrintConfig config = overhang_fan_by_degree_config(true);
+    config.set_key_value("overhang_fan_threshold", new ConfigOptionEnumsGeneric{Overhang_threshold_none});
+    config.set_key_value("internal_bridge_fan_speed", new ConfigOptionInts{20});
+    const auto speeds = part_fan_speeds(slice({ make_cube(20., 20., 10.) }, config));
+    CHECK(std::any_of(speeds.begin(), speeds.end(), [](const auto &speed) { return speed.second == 102; }));
+    CHECK(std::none_of(speeds.begin(), speeds.end(), [](const auto &speed) { return speed.second == 76; }));
 }

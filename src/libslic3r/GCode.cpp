@@ -3728,6 +3728,9 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
 
     m_cooling_buffer = make_unique<CoolingBuffer>(*this);
     m_cooling_buffer->set_current_extruder(initial_extruder_id, extruder_id);
+    // Orca: a temperature tower sets the temperature of each layer, which a nozzle temperature drop would shift.
+    if (print.calib_mode() == CalibMode::Calib_Temp_Tower)
+        m_cooling_buffer->disable_nozzle_temperature_drop();
 
     // Orca: Initialise AdaptivePA processor filter
     m_pa_processor = std::make_unique<AdaptivePAProcessor>(*this);
@@ -4905,6 +4908,9 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                 m_printed_objects.emplace_back(&object);
                 this->process_layers(print, tool_ordering, collect_layers_to_print(object, print.config().belt_printer.value), *print_object_instance_sequential_active - object.instances().data(), file,
                                      prime_extruder);
+                // Orca: undo a nozzle temperature drop, so what follows the object's layers runs at the temperature in effect.
+                if (const std::string restore = m_cooling_buffer->restore_nozzle_temperature(); !restore.empty())
+                    file.write(restore);
                 {
                     // save the flush statitics stored in tool ordering by object
                     print.m_statistics_by_extruder_count.stats_by_single_extruder += tool_ordering.get_filament_change_stats(ToolOrdering::FilamentChangeMode::SingleExt);
@@ -4987,6 +4993,10 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
             // Generate G-code, run the filters (vase mode, cooling buffer), run the G-code analyser
             // and export G-code into file.
             this->process_layers(print, tool_ordering, print_object_instances_ordering, layers_to_print, file);
+            // Orca: undo a nozzle temperature drop, so what follows the layers, such as the end G-code, runs at the
+            // temperature in effect.
+            if (const std::string restore = m_cooling_buffer->restore_nozzle_temperature(); !restore.empty())
+                file.write(restore);
             {
                 //save the flush statitics stored in tool ordering
                 print.m_statistics_by_extruder_count.stats_by_single_extruder = tool_ordering.get_filament_change_stats(ToolOrdering::FilamentChangeMode::SingleExt);
@@ -9542,15 +9552,15 @@ static bool overhang_fan_active(float overlap, int overhang_fan_threshold, Extru
 
 // ORCA: With overhang_fan_by_degree, the overhang band (1-4) whose fan speed a part the overhang fan cools prints with,
 // or 0 for the single overhang_fan_speed. Bridges keep the single speed, overhang perimeters (printed over nothing)
-// take the steepest band, and walls take the band of their overlap. A wall part under 10% overhang is cooled only
-// with the 0% threshold, at the single speed.
+// take the steepest band, and walls take the band of their overlap. A wall part under 10% overhang, which only the 0%
+// threshold cools, takes the shallowest band, so it never gets more fan than a slight overhang.
 static int overhang_fan_band(float overlap, ExtrusionRole role, bool by_degree)
 {
     if (!by_degree || role == erBridgeInfill || role == erInternalBridgeInfill)
         return 0;
     if (role == erOverhangPerimeter)
         return 4;
-    return overhang_band(overlap);
+    return std::max(1, overhang_band(overlap));
 }
 
 Vec3d GCode::path_slicing_point(const ExtrusionPath &path) const

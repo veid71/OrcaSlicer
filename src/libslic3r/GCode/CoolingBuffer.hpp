@@ -34,6 +34,12 @@ public:
     std::string process_layer(std::string &&gcode, size_t layer_id, bool flush);
     // ORCA: Remembers the motion limits that G-code outside the layers sets, such as the start G-code, to time the layers.
     void        remember_motion_settings(const std::string &gcode);
+    // Orca: the G-code that restores a nozzle temperature the bridge or short layer drop has lowered, so that G-code
+    // after the layers, such as the end G-code, runs at the temperature in effect; empty when nothing is lowered.
+    std::string restore_nozzle_temperature();
+    // Orca: no nozzle temperature drop for this print, such as a temperature tower, whose layers set their own
+    // temperatures. The drop markers are still removed.
+    void        disable_nozzle_temperature_drop() { m_temp_drop_disabled = true; }
 
 private:
 	CoolingBuffer& operator=(const CoolingBuffer&) = delete;
@@ -93,13 +99,19 @@ private:
     size_t                      m_timed_from { std::string::npos };
     std::string                 m_timer_setup;
 
-    // Orca: nozzle temperature drops for bridges and short layers. Whether any filament enables one, whether the current
-    // layer prints at the short layer drop, and the extruder whose nozzle target is lowered (-1 for none) with that target.
-    // Kept across layers, so the temperature only changes when the drop does.
+    // Orca: nozzle temperature drops for bridges and short layers. Whether any filament enables one, whether the print
+    // disables them, whether the current layer prints at the short layer drop, and the extruder whose nozzle target is
+    // lowered (-1 for none) with that target and the temperature a restore sets. Kept across layers, so the temperature
+    // only changes when the drop does.
     bool                        m_temp_drop_enabled { false };
+    bool                        m_temp_drop_disabled { false };
     bool                        m_short_layer_temp_drop { false };
     int                         m_temp_drop_extruder { -1 };
     int                         m_temp_drop_target { 0 };
+    int                         m_temp_drop_restore { 0 };
+    // Per extruder, the temperature a drop lowers from: the last nozzle temperature a layer after the first set for it,
+    // such as a temperature tower step or a custom G-code, or -1 for the filament's nozzle temperature.
+    std::vector<int>            m_temp_drop_base;
 };
 
 }

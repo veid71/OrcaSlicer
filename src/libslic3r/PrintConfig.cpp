@@ -1721,9 +1721,9 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Set the part cooling fan speed of overhang walls by how far they overhang, instead of using one overhang fan "
                      "speed for all of them. Each wall section gets the fan speed of its range: 10-25%, 25-50%, 50-75% or 75-100% "
                      "of the line width unsupported by the layer below, the same ranges as the overhang speeds.\n\n"
-                     "Only overhangs past the 'Overhang cooling activation threshold' are cooled this way. Bridges, and with the threshold "
-                     "at 0% the outer wall sections that overhang less than 10%, keep using the 'Overhangs and external bridges fan "
-                     "speed'.");
+                     "Only overhangs past the 'Overhang cooling activation threshold' are cooled this way, and with the threshold at 0% "
+                     "the outer wall sections that overhang less than 10% get the 10-25% fan speed. Bridges keep using the 'Overhangs "
+                     "and external bridges fan speed'.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBools{ false });
 

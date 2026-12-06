@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cmath>
+#include <cctype>
 #include <charconv>
 #include <cstring>
 #include <cstdio>
@@ -58,6 +59,7 @@ CoolingBuffer::CoolingBuffer(GCode &gcodegen) : m_config(gcodegen.config()), m_g
         m_temp_drop_enabled |= m_config.bridge_temperature_drop_enable.get_at(ex.id()) ||
                                m_config.short_layer_temperature_drop_enable.get_at(ex.id());
     }
+    m_temp_drop_base.assign(m_num_extruders, -1);
 
 }
 
@@ -76,6 +78,7 @@ void CoolingBuffer::reset(const Vec3d &position)
     // Orca: the next object of a sequential print starts at its first-layer temperatures, which GCode has set.
     m_short_layer_temp_drop = false;
     m_temp_drop_extruder    = -1;
+    std::fill(m_temp_drop_base.begin(), m_temp_drop_base.end(), -1);
 }
 
 struct CoolingLine
@@ -161,7 +164,39 @@ struct CoolingLine
     // ORCA: The overhang band (1-4) whose fan speed ";_OVERHANG_FAN_START <band>" asks for (overhang_fan_by_degree);
     // 0 for overhang_fan_speed, as a marker without a band asks. Valid only when type & TYPE_OVERHANG_FAN_START.
     int     overhang_fan_band             = 0;
+    // Orca: the temperature (S) of a nozzle temperature line and the tool it names (T, or P for G10), -1 for none.
+    // Valid only when type & (TYPE_NOZZLE_TEMP | TYPE_WAVE_TEMP_RESTORE).
+    int     nozzle_temperature            = -1;
+    int     nozzle_tool                   = -1;
 };
+
+// Orca: reads the temperature and the tool word of a nozzle temperature line into the CoolingLine. G10 names the tool
+// with P (RepRapFirmware), M104 and M109 with T. Returns false for a G10 without S or with L, which is not a temperature.
+static bool parse_nozzle_temperature(const std::string &sline, CoolingLine &line)
+{
+    const bool  g10      = boost::starts_with(sline, "G10 ");
+    const char  tool_key = g10 ? 'P' : 'T';
+    const char *p        = sline.c_str() + 4;
+    bool        has_l    = false;
+    for (;;) {
+        while (*p == ' ' || *p == '\t')
+            ++p;
+        if (*p == 0 || *p == ';')
+            break;
+        const char key = char(std::toupper(static_cast<unsigned char>(*p)));
+        char      *end = nullptr;
+        const long value = std::strtol(p + 1, &end, 10);
+        if (key == 'S' && end != p + 1)
+            line.nozzle_temperature = int(std::clamp(value, 0L, 10000L));
+        else if (key == tool_key && end != p + 1)
+            line.nozzle_tool = int(std::clamp(value, -1L, 1000L));
+        else if (key == 'L')
+            has_l = true;
+        while (*p != 0 && *p != ' ' && *p != '\t' && *p != ';')
+            ++p;
+    }
+    return !g10 || (line.nozzle_temperature >= 0 && !has_l);
+}
 
 // Calculate the required per extruder time stretches.
 struct PerExtruderAdjustments
@@ -783,9 +818,11 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
                 line.type = CoolingLine::TYPE_BRIDGE_TEMP_DROP_END;
             else if (boost::starts_with(sline, "M104 ") && sline.find("; wave-overhang temp override") != std::string::npos)
                 line.type = CoolingLine::TYPE_WAVE_TEMP_OVERRIDE;
-            else if (boost::starts_with(sline, "M104 ") && sline.find("; wave-overhang temp restore") != std::string::npos)
+            else if (boost::starts_with(sline, "M104 ") && sline.find("; wave-overhang temp restore") != std::string::npos) {
                 line.type = CoolingLine::TYPE_WAVE_TEMP_RESTORE;
-            else if (boost::starts_with(sline, "M104 ") || boost::starts_with(sline, "M109 "))
+                parse_nozzle_temperature(sline, line);
+            } else if ((boost::starts_with(sline, "M104 ") || boost::starts_with(sline, "M109 ") || boost::starts_with(sline, "G10 ")) &&
+                       parse_nozzle_temperature(sline, line))
                 line.type = CoolingLine::TYPE_NOZZLE_TEMP;
         }
 
@@ -1278,8 +1315,11 @@ std::string CoolingBuffer::apply_layer_cooldown(
     bool bridge_temp_drop = false;
     bool wave_temp_active = false;
     if (m_temp_drop_enabled) {
-        if (layer_id == 0)
+        if (layer_id == 0) {
+            // The first layer's temperatures are not the ones the later layers lower from.
             m_short_layer_temp_drop = false;
+            std::fill(m_temp_drop_base.begin(), m_temp_drop_base.end(), -1);
+        }
         else if (layer_time > 0.f) {
             const bool changes_filament = std::any_of(lines.begin(), lines.end(),
                                                       [](const CoolingLine *line) { return (line->type & CoolingLine::TYPE_SET_TOOL) != 0; });
@@ -1425,11 +1465,16 @@ std::string CoolingBuffer::apply_layer_cooldown(
             m_temp_drop_extruder = -1;
         } else if (line->type & (CoolingLine::TYPE_WAVE_TEMP_RESTORE | CoolingLine::TYPE_NOZZLE_TEMP)) {
             // Orca: another nozzle temperature, such as the switch from the first-layer temperature on the second
-            // layer, replaces a lowered target, which is then set again.
+            // layer or a temperature tower step, replaces a lowered target of its tool, and after the first layer
+            // becomes the temperature the drop lowers from. The drop in effect is then set again.
             new_gcode.append(line_start, line_end - line_start);
             if (line->type & CoolingLine::TYPE_WAVE_TEMP_RESTORE)
                 wave_temp_active = false;
-            m_temp_drop_extruder = -1;
+            const int tool = line->nozzle_tool >= 0 ? line->nozzle_tool : int(m_current_extruder);
+            if (layer_id > 0 && line->nozzle_temperature >= 0 && size_t(tool) < m_temp_drop_base.size())
+                m_temp_drop_base[tool] = line->nozzle_temperature;
+            if (tool == m_temp_drop_extruder)
+                m_temp_drop_extruder = -1;
             if (!wave_temp_active)
                 new_gcode += this->nozzle_temperature_drop(layer_id, m_short_layer_temp_drop, bridge_temp_drop);
         }
@@ -1571,34 +1616,45 @@ std::string CoolingBuffer::nozzle_temperature_drop(size_t layer_id, bool short_l
     const unsigned int extruder = m_current_extruder;
     // The first layer prints at its own temperature, which nothing here changes.
     int drop = 0;
-    if (layer_id > 0) {
+    if (layer_id > 0 && !m_temp_drop_disabled) {
         if (short_layer)
             drop = m_config.short_layer_temperature_drop.get_at(extruder);
         if (bridge && m_config.bridge_temperature_drop_enable.get_at(extruder))
             drop = std::max(drop, m_config.bridge_temperature_drop.get_at(extruder));
     }
     int target = 0;
+    int base   = 0;
     if (drop > 0) {
-        // Never below the bottom of the filament's recommended range, or a floor any filament prints at when that is not set.
+        // Lowered from the temperature in effect, never below the bottom of the filament's recommended range, or a floor
+        // any filament prints at when that is not set. A base at or below the floor, such as a heater turned off, is
+        // left alone.
         const size_t config_index = m_gcodegen.get_filament_config_index(int(extruder), layer_id);
-        const int    normal       = m_config.nozzle_temperature.get_at(config_index);
-        const int    range_low    = m_config.nozzle_temperature_range_low.get_at(config_index);
-        target = std::max(normal - drop, range_low > 0 ? range_low : 150);
-        if (target >= normal)
+        base = extruder < m_temp_drop_base.size() && m_temp_drop_base[extruder] >= 0 ? m_temp_drop_base[extruder] :
+                                                                                       m_config.nozzle_temperature.get_at(config_index);
+        const int range_low = m_config.nozzle_temperature_range_low.get_at(config_index);
+        target = std::max(base - drop, range_low > 0 ? range_low : 150);
+        if (target >= base)
             target = 0;
     }
 
     std::string gcode;
-    if (m_temp_drop_extruder >= 0 && (target == 0 || m_temp_drop_extruder != int(extruder))) {
-        const size_t config_index = m_gcodegen.get_filament_config_index(m_temp_drop_extruder, layer_id);
-        gcode += m_gcodegen.writer().set_temperature(unsigned(m_config.nozzle_temperature.get_at(config_index)), false, m_temp_drop_extruder);
-        m_temp_drop_extruder = -1;
-    }
+    if (m_temp_drop_extruder >= 0 && (target == 0 || m_temp_drop_extruder != int(extruder)))
+        gcode += this->restore_nozzle_temperature();
     if (target > 0 && (m_temp_drop_extruder != int(extruder) || m_temp_drop_target != target)) {
         gcode += m_gcodegen.writer().set_temperature(unsigned(target), false, int(extruder));
         m_temp_drop_extruder = int(extruder);
         m_temp_drop_target   = target;
+        m_temp_drop_restore  = base;
     }
+    return gcode;
+}
+
+std::string CoolingBuffer::restore_nozzle_temperature()
+{
+    if (m_temp_drop_extruder < 0)
+        return {};
+    std::string gcode = m_gcodegen.writer().set_temperature(unsigned(m_temp_drop_restore), false, m_temp_drop_extruder);
+    m_temp_drop_extruder = -1;
     return gcode;
 }
 
