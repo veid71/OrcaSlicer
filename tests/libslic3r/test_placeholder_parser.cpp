@@ -1,5 +1,8 @@
 #include <catch2/catch_all.hpp>
 #include <ctime>
+#include <iterator>
+
+#include <boost/nowide/fstream.hpp>
 #include <optional>
 #include <string>
 #include <memory>
@@ -520,14 +523,22 @@ SCENARIO("Placeholder parser unindexed vector access with filament_map", "[Place
 TEST_CASE("The Qidi X-Max 3 start G-code waits for the chamber only with chamber temperature control on", "[PlaceholderParser]")
 {
     // The line the X-Max 3 start G-code uses after probing the bed; it starts the chamber heater earlier with M141.
-    const std::string line = "{if activate_chamber_temp_control[0] && overall_chamber_temperature > 0}M191 S{overall_chamber_temperature}\n{endif}M109";
+    const std::string line = "{if overall_chamber_temp_control && overall_chamber_temperature > 0}M191 S{overall_chamber_temperature}\n{endif}";
+    // The profile carries exactly this line (JSON escapes the new line).
+    {
+        boost::nowide::ifstream file(std::string(PROFILES_DIR) + "/Qidi/machine/Qidi X-Max 3 0.4 nozzle.json");
+        REQUIRE(file.is_open());
+        const std::string profile((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        std::string escaped = line;
+        escaped.replace(escaped.find('\n'), 1, "\\n");
+        CHECK(profile.find(escaped) != std::string::npos);
+    }
+    // GCode sets both placeholders from the filaments in use.
     const auto render = [&line](bool control, int chamber) {
-        DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
-        config.set_key_value("activate_chamber_temp_control", new ConfigOptionBools{control});
         PlaceholderParser parser;
-        parser.apply_config(config);
+        parser.set("overall_chamber_temp_control", control);
         parser.set("overall_chamber_temperature", chamber);
-        return parser.process(line, 0, nullptr, nullptr, nullptr);
+        return parser.process(line + "M109", 0, nullptr, nullptr, nullptr);
     };
     CHECK(render(true, 60) == "M191 S60\nM109");
     CHECK(render(false, 60) == "M109");

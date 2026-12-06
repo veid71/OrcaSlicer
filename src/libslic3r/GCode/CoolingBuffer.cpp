@@ -1153,7 +1153,8 @@ std::string CoolingBuffer::apply_layer_cooldown(
             has_overhang |= over;
             m_last_role_overhang = over;
         }
-        if (!has_overhang && carried) {
+        // With absolute E a wipe also carries an E word, so only relative E tells extrusion apart.
+        if (!has_overhang && carried && m_config.use_relative_e_distances.value) {
             // An extruding move before the first tag continues the previous layer's overhang role.
             const std::string_view head = std::string_view(gcode).substr(0, first_tag == std::string::npos ? gcode.size() : first_tag);
             for (size_t line = 0; line < head.size();) {
