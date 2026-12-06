@@ -308,15 +308,19 @@ static bool stl_read(stl_file *stl, FILE *fp, int first_facet, bool first, Impor
 		}
 #endif
 
-		// Orca: refuse the file on a vertex that is not finite or out of range, as the other model
-		// loaders do. Dropping the facet used to leave a zeroed facet behind, and an infinite vertex
-		// crashed qhull or overflowed the scaled coordinates later on.
+		// Skip a facet with a vertex that is not finite or out of range, as was done for NaN, so STLs from exporters
+		// that write a few broken facets still open. Orca: an infinite or huge vertex used to be kept, which crashed
+		// qhull or overflowed the scaled coordinates later on.
+		bool invalid_vertex = false;
 		for (size_t j = 0; j < 3; ++j) {
 			if (const char *reason = Slic3r::invalid_vertex_reason(facet.vertex[j]); reason != nullptr) {
-				BOOST_LOG_TRIVIAL(error) << "stl_read: facet " << i << ": " << reason;
-				return false;
+				BOOST_LOG_TRIVIAL(warning) << "stl_read: skipping facet " << i << ": " << reason;
+				invalid_vertex = true;
+				break;
 			}
 		}
+		if (invalid_vertex)
+			continue;
 
 		stl->facet_start[i] = facet;
 		stl_facet_stats(stl, facet, first);

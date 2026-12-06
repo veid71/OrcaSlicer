@@ -94,7 +94,18 @@ TEST_CASE("A binary STL whose facet bytes never exceed 127 is read as binary", "
     REQUIRE(is_approx(model.objects.front()->volumes.front()->mesh().size(), Vec3d(10, 10, 10)));
 }
 
-TEST_CASE("An ASCII STL loads only if its vertex coordinates are finite and in range", "[STL][Regression]")
+// Every vertex of the loaded model is finite and within the loaders' range.
+static bool vertices_in_range(const Model &model)
+{
+    for (const ModelObject *object : model.objects)
+        for (const ModelVolume *volume : object->volumes)
+            for (const stl_vertex &v : volume->mesh().its.vertices)
+                if (!v.allFinite() || v.cwiseAbs().maxCoeff() > 1e9f)
+                    return false;
+    return true;
+}
+
+TEST_CASE("An ASCII STL skips the facets of a vertex that is not finite or out of range", "[STL][Regression]")
 {
     // 1e40 is past the float range and parses as inf; 1e30 is a finite float whose scaled
     // coordinate would overflow coord_t. 1e5 mm is large, but a valid coordinate.
@@ -116,12 +127,16 @@ TEST_CASE("An ASCII STL loads only if its vertex coordinates are finite and in r
     ScopedTemporaryFile file(".stl");
     boost::nowide::ofstream(file.string(), std::ios::binary) << stl;
     Model model;
-    CHECK(load_stl(file.string().c_str(), &model) == valid);
+    // The facet without that vertex still loads.
+    REQUIRE(load_stl(file.string().c_str(), &model));
+    CHECK(vertices_in_range(model));
+    // Only a valid vertex is kept.
+    CHECK((model.objects.front()->volumes.front()->mesh().bounding_box().max.x() > 1000.) == valid);
 }
 
-TEST_CASE("A binary STL with a non-finite or out-of-range vertex is refused", "[STL][Regression]")
+TEST_CASE("A binary STL skips the facet of a non-finite or out-of-range vertex", "[STL][Regression]")
 {
-    // A facet with a NaN vertex used to be skipped, leaving a zeroed facet in the mesh.
+    // Only NaN used to be skipped: an infinite or huge vertex reached the mesh.
     const float coordinate = GENERATE(std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), 1e30f);
     INFO("vertex x = " << coordinate);
 
@@ -144,5 +159,6 @@ TEST_CASE("A binary STL with a non-finite or out-of-range vertex is refused", "[
     ScopedTemporaryFile file(".stl");
     boost::nowide::ofstream(file.string(), std::ios::binary) << stl;
     Model model;
-    CHECK_FALSE(load_stl(file.string().c_str(), &model));
+    REQUIRE(load_stl(file.string().c_str(), &model));
+    CHECK(vertices_in_range(model));
 }
