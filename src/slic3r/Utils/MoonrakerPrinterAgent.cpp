@@ -2308,10 +2308,8 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload_locked() const
     if (status_cache.contains("print_stats") && status_cache["print_stats"].contains("filename") &&
         status_cache["print_stats"]["filename"].is_string()) {
         payload["print"]["subtask_name"] = status_cache["print_stats"]["filename"].get<std::string>();
-    }
-
-    if (status_cache.contains("print_stats") && status_cache["print_stats"].contains("filename")) {
-        payload["print"]["gcode_file"] = status_cache["print_stats"]["filename"];
+        // Only a string: the device parser reads gcode_file as one, and a throw there drops every later status
+        payload["print"]["gcode_file"]   = status_cache["print_stats"]["filename"];
     }
 
     int mc_percent = -1;

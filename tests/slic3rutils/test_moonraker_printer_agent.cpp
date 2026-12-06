@@ -272,6 +272,13 @@ public:
         m_server_info = std::move(result);
     }
 
+    // The status the printer reports when the stream subscribes.
+    void set_status(nlohmann::json status)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_status = std::move(status);
+    }
+
     // The multipart body of the last file upload.
     std::string upload()
     {
@@ -351,8 +358,12 @@ private:
             ws.read(message, ec);
         }
         if (!ec && (m_behavior == Behavior::AnswersPings || m_behavior == Behavior::Chatters || m_behavior == Behavior::HangsUp)) {
-            const std::string status =
-                nlohmann::json{{"jsonrpc", "2.0"}, {"id", 1}, {"result", {{"status", {{"print_stats", {{"state", "standby"}}}}}}}}.dump();
+            nlohmann::json reported;
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                reported = m_status;
+            }
+            const std::string status = nlohmann::json{{"jsonrpc", "2.0"}, {"id", 1}, {"result", {{"status", reported}}}}.dump();
             ws.write(net::buffer(status), ec);
         }
         if (ec)
@@ -522,6 +533,7 @@ private:
     bool m_released     = false;
     nlohmann::json m_disk_usage = {{"total", 8e9}, {"used", 2e9}, {"free", 6e9}};
     nlohmann::json m_server_info;
+    nlohmann::json m_status = {{"print_stats", {{"state", "standby"}}}};
     std::string m_upload;
     std::string m_script;
 };
@@ -894,6 +906,32 @@ TEST_CASE("Status reports tell the send dialog whether the gcodes storage has fr
     // MachineObject reads the storage state from "sdcard" and then again from home_flag bits 8-9.
     CHECK(print.at("sdcard") == has_storage);
     CHECK(((print.at("home_flag").get<int>() >> 8) & 0x3) == (has_storage ? DevStorage::HAS_SDCARD_NORMAL : DevStorage::NO_SDCARD));
+    CHECK(f.stops_within(3s));
+}
+
+TEST_CASE("A print file name that is not a string is left out of the status report", "[MoonrakerPrinterAgent][StatusStream]")
+{
+    const nlohmann::json filename = GENERATE(nlohmann::json(nullptr), nlohmann::json(42), nlohmann::json("cube.gcode"));
+    CAPTURE(filename.dump());
+
+    std::promise<std::string> first_report;
+    std::once_flag reported;
+    StreamFixture f(Behavior::AnswersPings);
+    f.printer.set_status({{"print_stats", {{"state", "printing"}, {"filename", filename}}}});
+    f.agent.set_on_local_message_fn([&](std::string, std::string payload) {
+        std::call_once(reported, [&] { first_report.set_value(payload); });
+    });
+    f.start();
+
+    auto report = first_report.get_future();
+    REQUIRE(report.wait_for(5s) == std::future_status::ready);
+    const nlohmann::json print = nlohmann::json::parse(report.get()).at("print");
+    CHECK(print.at("gcode_state") == "RUNNING");
+    // The device parser reads gcode_file as a string, and a throw there would drop this and every later report
+    if (filename.is_string())
+        CHECK(print.at("gcode_file") == filename);
+    else
+        CHECK_FALSE(print.contains("gcode_file"));
     CHECK(f.stops_within(3s));
 }
 
