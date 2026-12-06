@@ -19,7 +19,7 @@ struct ProjectAutoSaveState
 {
     bool enabled      = false; // the "Auto-save project" preference
     bool has_file     = false; // the project was loaded from or saved to a project file, so Save writes it without asking
-    bool own_file     = false; // that file was opened as an Orca project or written by Save: not a 3MF opened as a model
+    bool own_file     = false; // that file was written by Save or Save As in this session, not just opened
     bool preview_only = false; // a G-code file or an exported .gcode.3mf is shown, which Save does not write
     bool dirty        = false; // the project has changes Save would write
     bool modal_open   = false; // a modal dialog, native or not, or a nested event loop is running

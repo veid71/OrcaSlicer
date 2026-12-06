@@ -7349,9 +7349,8 @@ struct Plater::priv
 
     // export_3mf() calls running, more than one where a nested event loop started another
     int project_writes = 0;
-    // The project file was opened as an Orca or BambuStudio project with its settings, or written by Save or Save As:
-    // the project auto-save may overwrite it. Every set_project_filename() clears it; the loads and saves that make the
-    // file the project's own set it afterwards.
+    // The project file was written by Save or Save As in this session, so the project auto-save may overwrite it. Every
+    // set_project_filename() clears it, opening a file included; a save that is not silent sets it afterwards.
     bool project_file_is_own = false;
 
     SelectMachineDialog* m_select_machine_dlg = nullptr;
