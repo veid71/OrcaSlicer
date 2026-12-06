@@ -9,12 +9,16 @@ same as upstream's.
 
 ## In progress
 
-- **Pause before an object in the middle of a layer.** A per-object setting: pause right before that object prints
-  at the given heights, to drop in magnets or nuts while the other objects carry on.
 - **Lower nozzle temperature for bridges and for short layers.** Two filament toggles, each with its own drop.
 
 ## 2026-12-06: new features
 
+- **Pause before an object in the middle of a layer** (empty by default). Object settings (Objects list > Add
+  settings, or Process > Others > Special mode): "Pause before this object at heights", e.g. `5.2; 12` (semicolons;
+  a decimal comma is fine). On the first layer at or above each height the printer runs its pause G-code (Klipper
+  PAUSE) right before that object, after the objects printed before it on that layer, so a magnet or nut can be
+  dropped in. One pause per layer covers every object due on it. The preview and time estimate show it like a
+  layer pause; the legend's pause list does not. Upstream request #6334. (2850ab50d)
 - **Auto-save project** (on by default, every 5 minutes; Preferences, next to Auto backup). Saves a project that
   already has a 3MF file, the same way Ctrl+S does, whenever it has unsaved changes. It never asks for a file name,
   skips loaded G-code, and waits while a dialog is open, a gizmo or text edit is in progress, or another save is
