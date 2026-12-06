@@ -6,10 +6,13 @@
 #include <memory>
 #include <stdexcept>
 
+#include <boost/algorithm/string/trim.hpp>
+
 #include <wx/sizer.h>
 #include <wx/stattext.h>
 #include <wx/textctrl.h>
 
+#include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
 #include "ActionRegistry.hpp"
@@ -96,30 +99,34 @@ std::string full_value(const std::string &key, int index, Preset::Type type, con
     const ConfigOption    *opt = current_option(key, type);
     if (def == nullptr || opt == nullptr)
         throw std::invalid_argument(_u8L("The selected preset does not have this setting."));
-    const bool numeric = def->type == coFloat || def->type == coFloats || def->type == coInt || def->type == coInts ||
-                         def->type == coPercent || def->type == coPercents;
+    const bool percent_allowed = def->type == coPercent || def->type == coPercents || def->type == coFloatOrPercent ||
+                                 def->type == coFloatsOrPercents;
+    const bool numeric = def->type == coFloat || def->type == coFloats || def->type == coInt || def->type == coInts || percent_allowed;
     const bool integer = def->type == coInt || def->type == coInts;
     // A decimal comma is accepted, as in the settings tabs; without this "1,5" would parse as 1.
     std::string text = value;
-    if (numeric)
+    if (numeric) {
         std::replace(text.begin(), text.end(), ',', '.');
+        boost::algorithm::trim(text);
+        if (!text.empty() && text.front() == '+')
+            text.erase(0, 1);
+    }
     if (numeric) {
         // The whole value must be one number: the option parsers stop at the first character they do not expect.
         std::string number_text = text;
-        if ((def->type == coPercent || def->type == coPercents) && !number_text.empty() && number_text.back() == '%')
+        const bool  is_percent  = percent_allowed && !number_text.empty() && number_text.back() == '%';
+        if (is_percent)
             number_text.pop_back();
-        double number = 0.;
-        size_t parsed = 0;
-        try {
-            number = std::stod(number_text, &parsed);
-        } catch (const std::exception &) {
-            throw std::invalid_argument(_u8L("The value must be a number."));
-        }
-        if (parsed != number_text.size() || !std::isfinite(number))
+        // Parsed with a decimal point whatever the user's locale, as the config itself is.
+        size_t       parsed = 0;
+        const double number = number_text.empty() ? 0. : string_to_double_decimal_point(number_text, &parsed);
+        if (number_text.empty() || parsed != number_text.size() || !std::isfinite(number))
             throw std::invalid_argument(_u8L("The value must be a number."));
         if (integer && number != std::floor(number))
             throw std::invalid_argument(_u8L("The value must be a whole number."));
-        if (number < def->min || number > def->max)
+        // A percentage of a FloatOrPercent setting is relative to another value, so the range does not apply to it.
+        const bool ranged = !(is_percent && (def->type == coFloatOrPercent || def->type == coFloatsOrPercents));
+        if (ranged && (number < def->min || number > def->max))
             throw std::invalid_argument(into_u8(format_wxstr(_L("The value must be between %1% and %2%."), def->min, def->max)));
     }
     std::unique_ptr<ConfigOption> element(def->create_empty_option());
