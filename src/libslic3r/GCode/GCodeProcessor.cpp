@@ -3523,6 +3523,13 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
     if (filament_maps != nullptr) {
         m_filament_maps = filament_maps->values;
         std::transform(m_filament_maps.begin(), m_filament_maps.end(), m_filament_maps.begin(), [](int value) {return value - 1; });
+        // The config may come from a G-code file: give every filament an entry, naming an extruder the printer has,
+        // as the extruder ids index per-extruder state.
+        const ConfigOptionFloats *nozzle_diameters = config.option<ConfigOptionFloats>("nozzle_diameter");
+        const int extruders = int(std::clamp<size_t>(nozzle_diameters != nullptr ? nozzle_diameters->values.size() : 1, 1, MAXIMUM_EXTRUDER_NUMBER));
+        m_filament_maps.resize(m_result.filaments_count, 0);
+        for (int &extruder : m_filament_maps)
+            extruder = std::clamp(extruder, 0, extruders - 1);
     }
 
     //BBS
@@ -4212,6 +4219,23 @@ void GCodeProcessor::apply_config_simplify3d(const std::string& filename)
 
     if (m_result.filaments_count == 0)
         m_result.filaments_count = std::max<size_t>(1, std::min(m_result.filament_diameters.size(), m_result.filament_densities.size()));
+    // The header may name more extruders than it gives filament values for: every filament index below the count
+    // must be valid in the per-filament data.
+    m_result.filaments_count = std::min<size_t>(m_result.filaments_count, MAXIMUM_EXTRUDER_NUMBER);
+    const size_t filaments = m_result.filaments_count;
+    if (m_result.filament_diameters.size() < filaments)
+        m_result.filament_diameters.resize(filaments, DEFAULT_FILAMENT_DIAMETER);
+    if (m_result.filament_densities.size() < filaments)
+        m_result.filament_densities.resize(filaments, DEFAULT_FILAMENT_DENSITY);
+    if (m_result.filament_costs.size() < filaments)
+        m_result.filament_costs.resize(filaments, DEFAULT_FILAMENT_COST);
+    if (m_result.extruder_colors.size() < filaments)
+        m_result.extruder_colors.resize(filaments, "#FF8000");
+    if (m_extruder_colors.size() < filaments)
+        for (size_t i = m_extruder_colors.size(); i < filaments; ++i)
+            m_extruder_colors.push_back(static_cast<unsigned char>(i));
+    if (m_extruder_temps.size() < filaments)
+        m_extruder_temps.resize(filaments, 0.f);
 
     if (bed_size.is_defined()) {
         m_result.printable_area = {
@@ -7478,7 +7502,8 @@ void GCodeProcessor::process_filament_change(int id, int nozzle_id)
 
     // Resolve the destination nozzle: by explicit H<nozzle> id first, else the filament's first nozzle.
     std::optional<MultiNozzleUtils::NozzleInfo> target_nozzle_info = resolve_target_nozzle(*m_result.nozzle_group_result, id, nozzle_id);
-    if (!target_nozzle_info)
+    // The nozzle groups of a loaded G-code file come from its config: skip an extruder the per-extruder state lacks.
+    if (!target_nozzle_info || target_nozzle_info->extruder_id < 0 || size_t(target_nozzle_info->extruder_id) >= m_filament_id.size())
         return;
 
     const int new_extruder_id          = target_nozzle_info->extruder_id;
@@ -7564,7 +7589,10 @@ void GCodeProcessor::process_filament_change(int id)
     assert(id < m_result.filaments_count);
     int prev_extruder_id = get_extruder_id(false);
     int prev_filament_id = get_filament_id(false);
-    int next_extruder_id = m_filament_maps[id];
+    // A loaded G-code file may switch to a filament the map does not cover.
+    int next_extruder_id = id >= 0 && size_t(id) < m_filament_maps.size() ? m_filament_maps[id] : 0;
+    if (next_extruder_id < 0 || size_t(next_extruder_id) >= m_filament_id.size())
+        next_extruder_id = 0;
     int next_filament_id = id;
     float extra_time = 0;
     unsigned int filament_changes_delta = 0;
