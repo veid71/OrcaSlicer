@@ -73,6 +73,8 @@ public:
 	void on_show(wxShowEvent& event);
 protected:
     void reset_params();
+    // Split PA line: start, end and fixed PA around the pressure advance of the selected filament.
+    void reset_split_pa();
 	virtual void on_start(wxCommandEvent& event);
 	virtual void on_extruder_type_changed(wxCommandEvent& event);
 	virtual void on_method_changed(wxCommandEvent& event);
@@ -146,6 +148,9 @@ public:
 
 protected:
     virtual void on_start(wxCommandEvent& event);
+    // Offers motor resonance avoidance only while the printer has resonance bands to avoid; the dialog is
+    // reused across printer switches and band imports. Returns whether it has them.
+    bool update_motor_resonance();
     Calib_Params m_params;
 
     TextInput* m_tiStart;
@@ -155,6 +160,7 @@ protected:
     LabeledCheckBox*  m_cbResize;
     ComboBox*         m_cbModel;
     ComboBox*         m_cbMotorResonance;
+    wxStaticText*     m_stMotorResonance;
     Plater* m_plater;
     std::unique_ptr<CalibFilamentSelector> m_filament;
 };

@@ -110,6 +110,20 @@ double round_calib_temp(double temperature);
 enum class CalibParamsError { None, Range, Damping, AccelBelowSpeed, BeltMethod };
 CalibParamsError check_calib_params(const Calib_Params& params, const DynamicPrintConfig& printer);
 
+// The number of whole steps of `step` from `start` towards `end`: floor(|end - start| / step), with a
+// tolerance so a range that is an exact multiple of the step in decimal (0 to 0.1 by 0.002) counts all of
+// its steps. 0 for a step that is not positive.
+int calib_step_count(double start, double end, double step);
+
+// `end` moved back to the last value the test prints: start + calib_step_count(start, end, step) * step.
+// A stepped test prints its values in whole steps from start, so an end between two steps is never
+// reached and would leave its towers and labels one block out of step with the values printed.
+double snap_calib_end(double start, double end, double step);
+
+// Snaps params.end with snap_calib_end for the tests that print in whole steps (the pressure advance
+// tests, the retraction and VFA towers). Returns whether end changed.
+bool snap_calib_params_end(Calib_Params& params);
+
 // The cornering test's largest accepted end value, and the one above which its dialog warns of layer
 // shifts: junction deviation in mm, or jerk in mm/s.
 std::pair<double, double> cornering_end_limits(const DynamicPrintConfig& printer);
@@ -460,7 +474,7 @@ private:
     double    height_first_layer() const { return m_config.option<ConfigOptionFloat>("initial_layer_print_height")->value; };
     double    height_z_offset() const { return m_config.option<ConfigOptionFloat>("z_offset")->value; };
     double    height_layer() const { return m_config.option<ConfigOptionFloat>("layer_height")->value; };
-    const int get_num_patterns() const { return std::ceil((m_params.end - m_params.start) / m_params.step + 1); }
+    const int get_num_patterns() const { return calib_step_count(m_params.start, m_params.end, m_params.step) + 1; }
 
     /*
     from slic3r documentation: spacing = extrusion_width - layer_height * (1 - PI/4)

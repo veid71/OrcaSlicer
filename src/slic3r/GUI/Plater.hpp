@@ -505,6 +505,8 @@ public:
                         Ops::Prompts prompts = Ops::Prompts::Ask);
     // True from calib_flowrate() until other files are loaded, like the print's calibration mode
     bool is_flowrate_calib() const;
+    // The calibration the current plate's print is set up for, Calib_None outside a calibration project.
+    CalibMode calib_mode() const;
     void calib_temp(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
     void calib_max_vol_speed(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
     void calib_retraction(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);

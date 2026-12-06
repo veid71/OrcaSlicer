@@ -333,6 +333,32 @@ TEST_CASE("Every VFA test model loads as a closed tower of its number of speed b
     CHECK_THAT(mesh.bounding_box().size().z(), Catch::Matchers::WithinAbs(model.blocks * vfa_base_block_height, 0.01));
 }
 
+TEST_CASE("A Klipper PA calibration ends by putting back the pressure advance of a filament that has one", "[Calib]")
+{
+    // Klipper keeps the last SET_PRESSURE_ADVANCE until it restarts, so the next print would use the test's last value.
+    const bool filament_pa = GENERATE(true, false);
+    CAPTURE(filament_pa);
+    DynamicPrintConfig config = split_pa_config("klipper", 3000.);
+    config.set_deserialize_strict({{"enable_pressure_advance", filament_pa ? "1" : "0"}, {"pressure_advance", "0.033"}});
+    Print print;
+    Model model;
+    Test::init_print({Test::cube(20)}, print, model, config);
+    Calib_Params params;
+    params.mode  = CalibMode::Calib_PA_Line;
+    params.start = 0.;
+    params.end   = 0.02;
+    params.step  = 0.01;
+    print.set_calib_params(params);
+    REQUIRE(print.validate().string.empty());
+    const std::string gcode = Test::gcode(print);
+
+    const std::string token = "SET_PRESSURE_ADVANCE ADVANCE=";
+    const size_t      last  = gcode.rfind(token);
+    REQUIRE(last != std::string::npos);
+    // The PA line test ends by setting a PA of 0, which a filament without a PA of its own leaves in place.
+    CHECK_THAT(std::stod(gcode.substr(last + token.size())), Catch::Matchers::WithinAbs(filament_pa ? 0.033 : 0., 1e-9));
+}
+
 TEST_CASE("The split PA line test has an outer wall with tick marks at the speed-up, the PA switch and the slow-down", "[Calib]")
 {
     const bool numbers = GENERATE(false, true);

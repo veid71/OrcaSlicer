@@ -201,3 +201,44 @@ TEST_CASE("PA pattern extrudes with the diameter and flow ratio of its test fila
     const double expected = (1.75 * 1.75) / (2.85 * 2.85) * 0.9;
     REQUIRE_THAT(second / first, Catch::Matchers::WithinRel(expected, 0.005));
 }
+
+TEST_CASE("A stepped calibration's end is moved back to its last whole step from the start", "[Calib]")
+{
+    // 40 to 200 mm/s in steps of 15 reaches 190 after 10 steps; 205 would be past the end asked for.
+    CHECK(calib_step_count(40., 200., 15.) == 10);
+    CHECK_THAT(snap_calib_end(40., 200., 15.), Catch::Matchers::WithinAbs(190., 1e-9));
+
+    // A range that is a whole number of steps in decimal keeps its end, despite binary rounding.
+    CHECK(calib_step_count(0., 0.1, 0.002) == 50);
+    CHECK_THAT(snap_calib_end(0., 0.1, 0.002), Catch::Matchers::WithinAbs(0.1, 1e-12));
+    CHECK(calib_step_count(0., 0.08, 0.005) == 16);
+    CHECK_THAT(snap_calib_end(0., 0.08, 0.005), Catch::Matchers::WithinAbs(0.08, 1e-12));
+
+    // A falling range counts its steps downwards, and a step that is not positive leaves the end alone.
+    CHECK(calib_step_count(230., 192., 5.) == 7);
+    CHECK_THAT(snap_calib_end(230., 192., 5.), Catch::Matchers::WithinAbs(195., 1e-9));
+    CHECK(calib_step_count(0., 1., 0.) == 0);
+    CHECK_THAT(snap_calib_end(0., 1., 0.), Catch::Matchers::WithinAbs(1., 1e-12));
+}
+
+TEST_CASE("Only the calibrations printed in whole steps have their end snapped", "[Calib]")
+{
+    const CalibMode mode = GENERATE(CalibMode::Calib_PA_Tower, CalibMode::Calib_PA_Line, CalibMode::Calib_PA_Pattern,
+                                    CalibMode::Calib_Retraction_tower, CalibMode::Calib_VFA_Tower);
+    Calib_Params p;
+    p.mode  = mode;
+    p.start = 0.;
+    p.end   = 0.105;
+    p.step  = 0.01;
+    CHECK(snap_calib_params_end(p));
+    CHECK_THAT(p.end, Catch::Matchers::WithinAbs(0.1, 1e-9));
+    CHECK_FALSE(snap_calib_params_end(p)); // already on a step
+
+    Calib_Params cornering;
+    cornering.mode  = CalibMode::Calib_Cornering;
+    cornering.start = 1.;
+    cornering.end   = 15.5;
+    cornering.step  = 2.;
+    CHECK_FALSE(snap_calib_params_end(cornering));
+    CHECK_THAT(cornering.end, Catch::Matchers::WithinAbs(15.5, 1e-12));
+}

@@ -27,6 +27,9 @@
 #include "slic3r/GUI/wxExtensions.hpp"
 #include <wx/dcgraph.h>
 #include "MainFrame.hpp"
+#include "GUI.hpp"
+#include "NotificationManager.hpp"
+#include "Plater.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Preset.hpp"
 #include "format.hpp"
@@ -128,13 +131,66 @@ bool is_klipper_selected()
     return false;
 }
 
-// The filament's pressure advance, 0 when there is none.
-double edited_filament_pa()
+// The pressure advance of a filament preset, 0 when there is none.
+double filament_preset_pa(const Preset* preset)
 {
-    if (auto* preset_bundle = wxGetApp().preset_bundle)
-        if (const auto* opt = preset_bundle->filaments.get_edited_preset().config.option<ConfigOptionFloats>("pressure_advance"))
+    if (preset != nullptr)
+        if (const auto* opt = preset->config.option<ConfigOptionFloats>("pressure_advance"))
             return opt->values.empty() ? 0. : opt->values.front();
     return 0.;
+}
+
+// Klipper keeps the pressure advance, input shaper or square corner velocity a calibration set until it restarts,
+// so the next print would run with them. Tell the user once the test is set up. The G-code puts the filament's
+// pressure advance back when the filament has one, so that case needs no restart.
+void notify_klipper_keeps_calibration(Plater* plater, CalibMode mode, const Preset* filament)
+{
+    if (!is_klipper_selected() || plater == nullptr || plater->calib_mode() != mode)
+        return;
+    wxString message;
+    switch (mode) {
+    case CalibMode::Calib_PA_Tower:
+    case CalibMode::Calib_PA_Line:
+    case CalibMode::Calib_PA_Pattern: {
+        const auto* enabled = filament != nullptr ? filament->config.option<ConfigOptionBools>("enable_pressure_advance") : nullptr;
+        if (enabled != nullptr && !enabled->values.empty() && enabled->values.front())
+            return;
+        message = _L("Klipper keeps the calibration's pressure advance until it restarts: run FIRMWARE_RESTART or restart the "
+                     "printer before your next print.");
+        break;
+    }
+    case CalibMode::Calib_Input_shaping_freq:
+    case CalibMode::Calib_Input_shaping_damp:
+        message = _L("Klipper keeps the calibration's input shaper settings until it restarts: run FIRMWARE_RESTART or restart "
+                     "the printer before your next print.");
+        break;
+    case CalibMode::Calib_Cornering:
+        message = _L("Klipper keeps the calibration's square corner velocity until it restarts: run FIRMWARE_RESTART or restart "
+                     "the printer before your next print.");
+        break;
+    default: return;
+    }
+    plater->get_notification_manager()->push_notification(NotificationType::CustomNotification,
+                                                           NotificationManager::NotificationLevel::WarningNotificationLevel,
+                                                           into_u8(message));
+}
+
+// A test in whole steps never prints an end between two steps: move `params.end` back to its last step, show it
+// in `end_field` and tell the user. Returns false when they cancel.
+bool confirm_snapped_end(wxWindow* parent, Calib_Params& params, TextInput* end_field)
+{
+    const double typed_end = params.end;
+    if (!snap_calib_params_end(params))
+        return true;
+    end_field->GetTextCtrl()->SetValue(wxString::FromDouble(params.end));
+    // TRN Calibration dialogs. %1% is the end value typed, %2% the start value, %3% the step, %4% the last value the test reaches.
+    MessageDialog msg_dlg(parent,
+                          format_wxstr(_L("The end value %1% is not reached in steps of %3% from the start value %2%.\n"
+                                          "The test will end at %4%, the last step before it."),
+                                       wxString::FromDouble(typed_end), wxString::FromDouble(params.start),
+                                       wxString::FromDouble(params.step), wxString::FromDouble(params.end)),
+                          wxEmptyString, wxICON_INFORMATION | wxOK | wxCANCEL);
+    return msg_dlg.ShowModal() == wxID_OK;
 }
 
 // The method radio button of the split PA line test.
@@ -408,6 +464,18 @@ PA_Calibration_Dlg::PA_Calibration_Dlg(wxWindow* parent, wxWindowID id, Plater* 
 
     PA_Calibration_Dlg::reset_params();
 
+    // The split test's defaults follow the pressure advance of the filament it prints with; keep typed values
+    // until another filament is chosen.
+    m_filament->set_on_change([this, last_filament = std::string()]() mutable {
+        const Preset*     preset   = m_filament->preset();
+        const std::string filament = preset != nullptr ? preset->name : std::string();
+        if (filament == last_filament)
+            return;
+        last_filament = filament;
+        if (m_rbMethod->GetSelection() == pa_split_method)
+            reset_split_pa();
+    });
+
     // Connect Events
     m_rbExtruderType->Connect(wxEVT_COMMAND_RADIOBOX_SELECTED, wxCommandEventHandler(PA_Calibration_Dlg::on_extruder_type_changed), NULL, this);
     m_rbMethod->Connect(wxEVT_COMMAND_RADIOBOX_SELECTED, wxCommandEventHandler(PA_Calibration_Dlg::on_method_changed), NULL, this);
@@ -441,18 +509,24 @@ void PA_Calibration_Dlg::reset_params() {
     m_cbPrintNum->Enable(m_params.mode == CalibMode::Calib_PA_Line);
     m_tiBMAccels->Enable(m_params.mode == CalibMode::Calib_PA_Pattern);
     m_tiBMSpeeds->Enable(m_params.mode == CalibMode::Calib_PA_Pattern);
-    if (method == pa_split_method) {
-        // The fixed PA is the filament's, and the varied one goes up to 10 steps either side of it, staying above 0.
-        const double step        = defaults.step;
-        const double filament_pa = edited_filament_pa();
-        const double fixed       = filament_pa > 0. ? filament_pa : (isDDE ? 0.05 : 0.5);
-        const int    steps_below = std::min(10, int(std::ceil(fixed / step - 1e-6)) - 1);
-        m_tiStartPA->GetTextCtrl()->SetValue(wxString::FromDouble(fixed - steps_below * step));
-        m_tiEndPA->GetTextCtrl()->SetValue(wxString::FromDouble(fixed + 10 * step));
-        m_tiSplitFixedPA->GetTextCtrl()->SetValue(wxString::FromDouble(fixed));
-    }
+    if (method == pa_split_method)
+        reset_split_pa();
     m_rbSplitVary->Enable(method == pa_split_method);
     m_tiSplitFixedPA->Enable(method == pa_split_method);
+}
+
+void PA_Calibration_Dlg::reset_split_pa()
+{
+    // The fixed PA is that of the filament the test prints with, and the varied one goes up to 10 steps either
+    // side of it, staying above 0.
+    const bool   isDDE       = m_rbExtruderType->GetSelection() == 0;
+    const double step        = calib_default_params(CalibMode::Calib_PA_Line, edited_printer_config(), !isDDE).step;
+    const double filament_pa = filament_preset_pa(m_filament->preset());
+    const double fixed       = filament_pa > 0. ? filament_pa : (isDDE ? 0.05 : 0.5);
+    const int    steps_below = std::min(10, int(std::ceil(fixed / step - 1e-6)) - 1);
+    m_tiStartPA->GetTextCtrl()->SetValue(wxString::FromDouble(fixed - steps_below * step));
+    m_tiEndPA->GetTextCtrl()->SetValue(wxString::FromDouble(fixed + 10 * step));
+    m_tiSplitFixedPA->GetTextCtrl()->SetValue(wxString::FromDouble(fixed));
 }
 
 void PA_Calibration_Dlg::on_start(wxCommandEvent& event) {
@@ -517,8 +591,11 @@ void PA_Calibration_Dlg::on_start(wxCommandEvent& event) {
         return;
     }
 
+    if (!confirm_snapped_end(this, m_params, m_tiEndPA))
+        return;
     m_filament->apply_to(m_params);
     m_plater->calib_pa(m_params);
+    notify_klipper_keeps_calibration(m_plater, m_params.mode, m_filament->preset());
     EndModal(wxID_OK);
 
 }
@@ -982,30 +1059,14 @@ VFA_Test_Dlg::VFA_Test_Dlg(wxWindow* parent, wxWindowID id, Plater* plater)
     // Motor resonance avoidance: print the tower with it, without it, or both side by side.
     {
         auto sizer = new wxBoxSizer(wxHORIZONTAL);
-        auto text  = new wxStaticText(this, wxID_ANY, _L("Motor resonance avoidance"), wxDefaultPosition, wxDefaultSize, wxALIGN_LEFT);
+        m_stMotorResonance = new wxStaticText(this, wxID_ANY, _L("Motor resonance avoidance"), wxDefaultPosition, wxDefaultSize, wxALIGN_LEFT);
         m_cbMotorResonance = new ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, FromDIP(wxSize(220, -1)), 0, nullptr, wxCB_READONLY);
         m_cbMotorResonance->Append(_L("Disabled"));
         m_cbMotorResonance->Append(_L("Enabled"));
         m_cbMotorResonance->Append(_L("Both, side by side"));
         m_cbMotorResonance->SetSelection(0);
-        bool has_bands = false;
-        if (const auto* preset_bundle = wxGetApp().preset_bundle) {
-            const auto& printer_config = preset_bundle->printers.get_edited_preset().config;
-            for (const char* key : { "motor_resonance_bands_x", "motor_resonance_bands_y" })
-                if (printer_config.has(key) && !printer_config.opt_string(key).empty())
-                    has_bands = true;
-        }
-        wxString tip = _L("Slow the tower's walls down to keep the X and Y steppers out of their resonant speed ranges.\n"
-                          "\"Both, side by side\" prints a second tower with avoidance, to the right of one without it. "
-                          "Vase mode prints a single object, so both towers are printed as single-wall towers instead.");
-        if (!has_bands) {
-            m_cbMotorResonance->Enable(false);
-            tip += "\n\n" + _L("Set the stepper resonant speeds in the printer's Motion ability settings first, for example "
-                                "by importing them from Shake&Tune.");
-        }
-        m_cbMotorResonance->SetToolTip(tip);
-        text->SetToolTip(tip);
-        sizer->Add(text, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(2));
+        update_motor_resonance();
+        sizer->Add(m_stMotorResonance, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(2));
         sizer->Add(m_cbMotorResonance, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(2));
         settings_sizer->Add(sizer, 0, wxLEFT | wxTOP, FromDIP(3));
     }
@@ -1032,6 +1093,11 @@ VFA_Test_Dlg::VFA_Test_Dlg(wxWindow* parent, wxWindowID id, Plater* plater)
     v_sizer->Add(bottom_sizer, 0, wxEXPAND);
 
     dlg_btns->GetOK()->Bind(wxEVT_BUTTON, &VFA_Test_Dlg::on_start, this);
+    Bind(wxEVT_SHOW, [this](wxShowEvent& event) {
+        if (event.IsShown())
+            update_motor_resonance();
+        event.Skip();
+    });
 
     wxGetApp().UpdateDlgDarkUI(this);
 
@@ -1045,8 +1111,42 @@ VFA_Test_Dlg::~VFA_Test_Dlg()
     // Disconnect Events
 }
 
+bool VFA_Test_Dlg::update_motor_resonance()
+{
+    bool has_bands = false;
+    if (const auto* preset_bundle = wxGetApp().preset_bundle) {
+        const auto& printer_config = preset_bundle->printers.get_edited_preset().config;
+        for (const char* key : { "motor_resonance_bands_x", "motor_resonance_bands_y" })
+            if (printer_config.has(key) && !printer_config.opt_string(key).empty())
+                has_bands = true;
+    }
+    wxString tip = _L("Slow the tower's walls down to keep the X and Y steppers out of their resonant speed ranges.\n"
+                      "\"Both, side by side\" prints a second tower with avoidance, to the right of one without it. "
+                      "Vase mode prints a single object, so both towers are printed as single-wall towers instead.");
+    if (!has_bands) {
+        m_cbMotorResonance->SetSelection(0);
+        tip += "\n\n" + _L("Set the stepper resonant speeds in the printer's Motion ability settings first, for example "
+                            "by importing them from Shake&Tune.");
+    }
+    m_cbMotorResonance->Enable(has_bands);
+    m_cbMotorResonance->SetToolTip(tip);
+    m_stMotorResonance->SetToolTip(tip);
+    return has_bands;
+}
+
 void VFA_Test_Dlg::on_start(wxCommandEvent& event)
 {
+    // The printer's resonance bands may have been cleared since the dialog was shown.
+    if (m_cbMotorResonance->GetSelection() != 0 && !update_motor_resonance()) {
+        MessageDialog msg_dlg(this,
+                              _L("The printer has no stepper resonant speeds to avoid, so motor resonance avoidance has been "
+                                 "turned off. Set them in the printer's Motion ability settings first, for example by importing "
+                                 "them from Shake&Tune."),
+                              _L("VFA test"), wxICON_WARNING | wxOK);
+        msg_dlg.ShowModal();
+        return;
+    }
+
     bool read_double = false;
     read_double = m_tiStart->GetTextCtrl()->GetValue().ToDouble(&m_params.start);
     read_double = read_double && m_tiEnd->GetTextCtrl()->GetValue().ToDouble(&m_params.end);
@@ -1058,6 +1158,9 @@ void VFA_Test_Dlg::on_start(wxCommandEvent& event)
         msg_dlg.ShowModal();
         return;
     }
+
+    if (!confirm_snapped_end(this, m_params, m_tiEnd))
+        return;
 
     // If the requested end speed would exceed the filament's maximum volumetric speed, the slicer clamps the
     // outer wall speed, so the upper blocks of the tower would all print at the same (clamped) speed instead of
@@ -1267,6 +1370,8 @@ void Retraction_Test_Dlg::on_start(wxCommandEvent& event) {
         return;
     }
 
+    if (!confirm_snapped_end(this, m_params, m_tiEnd))
+        return;
     m_filament->apply_to(m_params);
     m_plater->calib_retraction(m_params);
     EndModal(wxID_OK);
@@ -1497,6 +1602,7 @@ void Input_Shaping_Freq_Test_Dlg::on_start(wxCommandEvent& event) {
     
     m_filament->apply_to(m_params);
     m_plater->calib_input_shaping_freq(m_params);
+    notify_klipper_keeps_calibration(m_plater, m_params.mode, m_filament->preset());
     EndModal(wxID_OK);
 }
 
@@ -1700,6 +1806,7 @@ void Input_Shaping_Damp_Test_Dlg::on_start(wxCommandEvent& event) {
     
     m_filament->apply_to(m_params);
     m_plater->calib_input_shaping_damp(m_params);
+    notify_klipper_keeps_calibration(m_plater, m_params.mode, m_filament->preset());
     EndModal(wxID_OK);
 }
 
@@ -1866,6 +1973,7 @@ void Cornering_Test_Dlg::on_start(wxCommandEvent& event) {
 
     m_filament->apply_to(m_params);
     m_plater->Calib_Cornering(m_params);
+    notify_klipper_keeps_calibration(m_plater, m_params.mode, m_filament->preset());
     EndModal(wxID_OK);
 }
 

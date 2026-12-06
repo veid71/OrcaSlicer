@@ -17677,8 +17677,11 @@ void Plater::_calib_assign_filament(int filament_id)
     sidebar().obj_list()->update_filament_values_for_items(size_t(wxGetApp().filaments_cnt()));
 }
 
-void Plater::calib_pa(const Calib_Params& params, Ops::Prompts prompts)
+void Plater::calib_pa(const Calib_Params& params_in, Ops::Prompts prompts)
 {
+    // Tests in whole steps never print an end between two steps; drop it so the towers, labels and values agree.
+    Calib_Params params = params_in;
+    snap_calib_params_end(params);
     // ORCA-Belt: PA Line / PA Pattern have the belt plumbing in place
     // (belt kinematics in world-coordinates mode draws them on the belt surface)
     // but are not validated yet — keep them gated to the PA Tower for now.
@@ -18019,7 +18022,7 @@ void Plater::_calib_pa_tower(const Calib_Params& params) {
     wxGetApp().get_tab(Preset::TYPE_FILAMENT)->reload_config();
     wxGetApp().get_tab(Preset::TYPE_PRINTER)->reload_config();
 
-    auto new_height = std::ceil((params.end - params.start) / params.step) + 1;
+    const double new_height = calib_step_count(params.start, params.end, params.step) + 1;
     auto obj_bb = model().objects[0]->bounding_box_exact();
     if (new_height < obj_bb.size().z()) {
         cut_horizontal(0, 0, new_height, ModelObjectCutAttribute::KeepLower);
@@ -18223,6 +18226,8 @@ void Plater::calib_flowrate(bool is_linear, int pass, InfillPattern pattern, int
 }
 
 bool Plater::is_flowrate_calib() const { return p->m_flowrate_calib; }
+
+CalibMode Plater::calib_mode() const { return p->background_process.fff_print()->calib_mode(); }
 
 
 void Plater::calib_temp(const Calib_Params& params, Ops::Prompts prompts) {
@@ -18610,8 +18615,11 @@ void Plater::calib_max_vol_speed(const Calib_Params& params, Ops::Prompts prompt
     p->background_process.fff_print()->set_calib_params(new_params);
 }
 
-void Plater::calib_retraction(const Calib_Params& params, Ops::Prompts prompts)
+void Plater::calib_retraction(const Calib_Params& params_in, Ops::Prompts prompts)
 {
+    // Tests in whole steps never print an end between two steps; drop it so the towers, labels and values agree.
+    Calib_Params params = params_in;
+    snap_calib_params_end(params);
     const auto calib_retraction_name = _L("Retraction");
     if (new_project(prompts, /*silent=*/false, calib_retraction_name) == wxID_CANCEL)
         return;
@@ -18668,7 +18676,7 @@ void Plater::calib_retraction(const Calib_Params& params, Ops::Prompts prompts)
 
     //  cut upper
     auto obj_bb = obj->bounding_box_exact();
-    auto height = 1.0 + 0.4 + ((params.end - params.start)) / params.step - EPSILON;
+    auto height = 1.0 + 0.4 + calib_step_count(params.start, params.end, params.step) - EPSILON;
     if (height < obj_bb.size().z()) {
         cut_horizontal(0, 0, height, ModelObjectCutAttribute::KeepLower);
     }
@@ -18678,8 +18686,11 @@ void Plater::calib_retraction(const Calib_Params& params, Ops::Prompts prompts)
     p->background_process.fff_print()->set_calib_params(params);
 }
 
-void Plater::calib_VFA(const Calib_Params& params, Ops::Prompts prompts)
+void Plater::calib_VFA(const Calib_Params& params_in, Ops::Prompts prompts)
 {
+    // Tests in whole steps never print an end between two steps; drop it so the towers, labels and values agree.
+    Calib_Params params = params_in;
+    snap_calib_params_end(params);
     const auto calib_vfa_name = _L("VFA test");
     if (new_project(prompts, /*silent=*/false, calib_vfa_name) == wxID_CANCEL)
         return;
@@ -18720,7 +18731,7 @@ void Plater::calib_VFA(const Calib_Params& params, Ops::Prompts prompts)
     // A cut deletes the object and appends the kept part, so `idx` must be the last object.
     auto prepare_tower = [&](size_t idx) {
         auto obj_bb = model().objects[idx]->bounding_box_exact();
-        auto height = vfa_base_block_height * ((params.end - params.start) / params.step + 1) - EPSILON;
+        auto height = vfa_base_block_height * (calib_step_count(params.start, params.end, params.step) + 1) - EPSILON;
         if (height < obj_bb.size().z()) {
             cut_horizontal(idx, 0, height, ModelObjectCutAttribute::KeepLower);
         }

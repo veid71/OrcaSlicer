@@ -299,7 +299,7 @@ public:
     // Calculate the interpolated value for the current layer between start_value and end_value.
     // Step will create equal layers steps from first to last value.
     // Step = 0 means gradual interpolation finishing at last value.
-    float interpolate_value_across_layers(float start_value, float end_value, float step = 0.0f) const;
+    float interpolate_value_across_layers(double start_value, double end_value, double step = 0.) const;
 
     // For Perl bindings, to be used exclusively by unit tests.
     unsigned int    layer_count() const { return m_layer_count; }

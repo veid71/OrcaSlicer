@@ -4814,7 +4814,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         const bool belt_world_coords = print.config().belt_printer.value;
         if (belt_world_coords)
             install_belt_kinematics(m_writer, print.config(), /*world_coordinates=*/true);
-        gcode += pa_test.generate_test(params.start, params.step, std::llround(std::ceil((params.end - params.start) / params.step)) + 1);
+        gcode += pa_test.generate_test(params.start, params.step, calib_step_count(params.start, params.end, params.step) + 1);
         if (belt_world_coords)
             install_belt_kinematics(m_writer, print.config(), /*world_coordinates=*/false);
 
@@ -5047,6 +5047,13 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     // byte-frozen fleet unaffected.
     if (m_config.enable_pre_heating.value)
         file.write_format(";%s\n", GCodeProcessor::Machine_End_GCode_Start_Tag.c_str());
+
+    // Klipper keeps the last pressure advance a PA calibration set until it restarts, so the next print would start
+    // with it: put the filament's own back when it has one.
+    if (m_config.gcode_flavor.value == gcfKlipper &&
+        (print.calib_mode() == CalibMode::Calib_PA_Tower || print.calib_mode() == CalibMode::Calib_PA_Line ||
+         print.calib_mode() == CalibMode::Calib_PA_Pattern))
+        file.write(this->set_filament_pressure_advance(m_writer.filament()->id()));
 
     // Process filament-specific gcode in extruder order.
     {
@@ -6986,9 +6993,8 @@ LayerResult GCode::process_layer(
     }
     switch (print.calib_mode()) {
         case CalibMode::Calib_PA_Tower: {
-            gcode += writer().set_pressure_advance(this->interpolate_value_across_layers(static_cast<float>(print.calib_params().start),
-                                                                                         static_cast<float>(print.calib_params().end),
-                                                                                         static_cast<float>(print.calib_params().step)));
+            gcode += writer().set_pressure_advance(this->interpolate_value_across_layers(print.calib_params().start, print.calib_params().end,
+                                                                                         print.calib_params().step));
             break;
         }
         case CalibMode::Calib_Temp_Tower: {
@@ -7005,7 +7011,7 @@ LayerResult GCode::process_layer(
                 sectioned_temp > 0) {
                 gcode += writer().set_temperature(static_cast<unsigned int>(sectioned_temp), false, tool);
             } else {
-                gcode += writer().set_temperature(this->interpolate_value_across_layers(static_cast<float>(print.calib_params().start), static_cast<float>(print.calib_params().end), 5.0f), false, tool);
+                gcode += writer().set_temperature(this->interpolate_value_across_layers(print.calib_params().start, print.calib_params().end, 5.), false, tool);
             }
             break;
         }
@@ -7013,9 +7019,8 @@ LayerResult GCode::process_layer(
             // Step the outer wall speed from start to end across the tower's layers. Plater::calib_VFA sizes the
             // geometry so each speed step spans one visual block (a fixed number of layers), so the layer-based
             // stepping stays aligned with the blocks regardless of nozzle size / layer height.
-            float _speed = this->interpolate_value_across_layers(static_cast<float>(print.calib_params().start),
-                                                                 static_cast<float>(print.calib_params().end),
-                                                                 static_cast<float>(print.calib_params().step));
+            float _speed = this->interpolate_value_across_layers(print.calib_params().start, print.calib_params().end,
+                                                                 print.calib_params().step);
             m_calib_config.set_key_value("outer_wall_speed", new ConfigOptionFloatsNullable({std::round(_speed)}));
             break;
         }
@@ -11052,9 +11057,9 @@ std::string GCode::extrusion_role_to_string_for_parser(const ExtrusionRole & rol
 // Calculate the interpolated value for the current layer between start_value and end_value.
 // Step > 0 splits the range into equal-width bands from first to last value (both inclusive).
 // Step = 0 means gradual interpolation finishing at last value.
-float GCode::interpolate_value_across_layers(float start_value, float end_value, float step) const
+float GCode::interpolate_value_across_layers(double start_value, double end_value, double step) const
 {
-    float ratio;
+    double ratio;
     // ORCA-Belt: counter-rotated calibration objects stand on a support wedge,
     // so support-only layers below the object would stretch a layer-index
     // interpolation. Use the object's own Z span instead, so the value ramps
@@ -11067,21 +11072,23 @@ float GCode::interpolate_value_across_layers(float start_value, float end_value,
             if (!l->lslices.empty()) { z_min = l->print_z; break; }
         const double z_max = layers.back()->print_z;
         if (m_layer->print_z <= z_min + EPSILON || z_max - z_min <= EPSILON)
-            return start_value;
-        ratio = float(std::min(1.0, (m_layer->print_z - z_min) / (z_max - z_min)));
+            return float(start_value);
+        ratio = std::min(1.0, (m_layer->print_z - z_min) / (z_max - z_min));
     } else if (m_layer_index <= 1) {
-        return start_value;
+        return float(start_value);
     } else {
-        ratio = m_layer_index / (m_layer_count - 1.f);
+        ratio = m_layer_index / (m_layer_count - 1.);
     }
-    if (step > 0.f) {
-        // Discrete equal-width bands. band is clamped to the last band so the result can't overshoot the range:
-        // at the top layer ratio * n_bands == n_bands, which would otherwise index one band past the end.
-        const int n_bands = std::lround(std::abs(end_value - start_value) / step) + 1;
+    if (step > 0.) {
+        // Discrete equal-width bands, one per whole step from start: an end between two steps is never printed,
+        // matching the towers, which are cut to that many blocks. band is clamped to the last band so the result
+        // can't overshoot the range: at the top layer ratio * n_bands == n_bands, which would otherwise index one
+        // band past the end.
+        const int n_bands = calib_step_count(start_value, end_value, step) + 1;
         const int band    = std::min(n_bands - 1, static_cast<int>(ratio * n_bands));
-        return start_value + (end_value >= start_value ? 1.f : -1.f) * band * step;
+        return float(start_value + (end_value >= start_value ? 1. : -1.) * band * step);
     }
-    return start_value + ratio * (end_value - start_value);
+    return float(start_value + ratio * (end_value - start_value));
 }
 
 std::string encodeBase64(uint64_t value)

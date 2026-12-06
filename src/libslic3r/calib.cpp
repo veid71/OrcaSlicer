@@ -101,6 +101,40 @@ double clamp_calib_temp(double temperature) { return std::clamp(temperature, kCa
 
 double round_calib_temp(double temperature) { return std::floor(temperature / kCalibTempBlock) * kCalibTempBlock; }
 
+int calib_step_count(double start, double end, double step)
+{
+    if (!(step > 0.))
+        return 0;
+    return static_cast<int>(std::floor(std::abs(end - start) / step + 1e-9));
+}
+
+double snap_calib_end(double start, double end, double step)
+{
+    if (!(step > 0.))
+        return end;
+    const double snapped = start + (end >= start ? 1. : -1.) * calib_step_count(start, end, step) * step;
+    // Keep the end the user typed when it is already on a step, rather than one a rounding error away.
+    return std::abs(snapped - end) <= 1e-9 * std::max(1., std::abs(end)) ? end : snapped;
+}
+
+bool snap_calib_params_end(Calib_Params& params)
+{
+    switch (params.mode) {
+    case CalibMode::Calib_PA_Tower:
+    case CalibMode::Calib_PA_Line:
+    case CalibMode::Calib_PA_Pattern:
+    case CalibMode::Calib_Retraction_tower:
+    case CalibMode::Calib_VFA_Tower: {
+        const double snapped = snap_calib_end(params.start, params.end, params.step);
+        if (snapped == params.end)
+            return false;
+        params.end = snapped;
+        return true;
+    }
+    default: return false;
+    }
+}
+
 CalibParamsError check_calib_params(const Calib_Params& p, const DynamicPrintConfig& printer)
 {
     using E = CalibParamsError;
@@ -215,7 +249,7 @@ VfaSpeedFit fit_vfa_speed(const Calib_Params& params, const DynamicPrintConfig& 
         }
     fit.kind         = VfaSpeedFit::LoweredEnd;
     fit.layer_height = candidate_layer_heights.front();
-    fit.end          = std::floor(speed_limit(fit.layer_height) / params.step) * params.step; // a step multiple it reaches
+    fit.end          = snap_calib_end(params.start, speed_limit(fit.layer_height), params.step); // the last step it reaches
     if (fit.end < params.start + params.step)
         fit.end = params.start + params.step;
     return fit;

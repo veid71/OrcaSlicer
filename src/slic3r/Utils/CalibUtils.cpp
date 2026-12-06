@@ -1363,7 +1363,7 @@ void CalibUtils::calib_VFA(const CalibInfo &calib_info, wxString &error_message)
     // Subtract EPSILON (as the temperature tower does) so the cut lands just below the flat block surface instead
     // of exactly on it, which would otherwise add a degenerate extra layer.
     auto obj_bb = model.objects[0]->bounding_box_exact();
-    auto height = vfa_base_block_height * ((params.end - params.start) / params.step + 1) - EPSILON;
+    auto height = vfa_base_block_height * (calib_step_count(params.start, params.end, params.step) + 1) - EPSILON;
     if (height < obj_bb.size().z()) {
         cut_model(model, height, ModelObjectCutAttribute::KeepLower);
     }
@@ -1432,7 +1432,7 @@ void CalibUtils::calib_retraction(const CalibInfo &calib_info, wxString &error_m
 
     //  cut upper
     auto obj_bb = obj->bounding_box_exact();
-    auto height = 1.0 + 0.4 + ((params.end - params.start)) / params.step;
+    auto height = 1.0 + 0.4 + calib_step_count(params.start, params.end, params.step);
     if (height < obj_bb.size().z()) {
         cut_model(model, height, ModelObjectCutAttribute::KeepLower);
     }
@@ -1644,7 +1644,7 @@ bool CalibUtils::process_and_store_3mf(Model *model, const DynamicPrintConfig &f
     if (params.mode == CalibMode::Calib_PA_Line) {
         double space_y       = 3.5;
         int    max_line_nums = int(plate_size[1] - 10) / space_y;
-        int    count         = std::llround(std::ceil((params.end - params.start) / params.step)) + 1;
+        int    count         = calib_step_count(params.start, params.end, params.step) + 1;
         if (count > max_line_nums) {
             error_message = _L("Unable to calibrate: maybe because the set calibration value range is too large, or the step is too small");
             return false;
