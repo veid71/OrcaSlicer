@@ -40,3 +40,11 @@ in this fork yet. The fork is tuned for a Qidi X-Max 3 (Klipper, enclosed CoreXY
 | [#14676 Warn when bundled profile values change between updates](https://github.com/OrcaSlicer/OrcaSlicer/issues/14676) | Could build on the slice comparison. |
 | [#8451 Fan settings as object or height-range modifiers](https://github.com/OrcaSlicer/OrcaSlicer/issues/8451) | Large. |
 | [#15348 QIDI plate index on print start](https://github.com/OrcaSlicer/OrcaSlicer/issues/15348) | Looks fixed in this source; check with a print from plate 2 or later. |
+
+## Security hardening still open (from the bug hunt)
+
+| Item | Notes |
+|---|---|
+| Login dialog accepts messages and navigation from any site | `src/slic3r/GUI/WebUserLoginDialog.cpp` (`OnNavigationRequest` ~296, `OnNewWindow` ~334-347, `OnScriptMessage` ~361): a page reached from the cloud login page could call `get_login_cmd` (its reply with the PKCE verifier is posted to `'*'`) or `user_login` (login CSRF, syncing an attacker's presets). Restrict navigation, new windows and script messages to the login page's origin and post replies to that origin. Needs a real login to test. Upstream code. |
+| Moonraker live-status websocket does not verify TLS | `MoonrakerPrinterAgent.cpp` uses `ssl::verify_none`; the agent has no CA-file setting to verify against. |
+| Plugin pages load linked pages in place with the plugin bridge | `plugin/host/PluginPages.cpp`, `WebPanel.cpp`; low, plugins are trusted. |
