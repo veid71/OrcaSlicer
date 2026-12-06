@@ -258,7 +258,9 @@ bool Moonraker::upload(PrintHostUpload upload_data, ProgressFn progress_fn, Erro
 
     const char *name = get_name();
     const auto upload_filename = upload_data.upload_path.filename();
-    const auto upload_parent_path = upload_data.upload_path.parent_path();
+    const std::string upload_parent_path = upload_data.upload_path.parent_path().generic_string();
+    // Where the file lands relative to the root, as /printer/print/start expects it
+    const std::string upload_full_path = upload_data.upload_path.generic_string();
     //ORCA: upload_data.storage is plumbed from the (future) per-printer storage dropdown. When unset,
     //      fall back to the Moonraker-standard "gcodes" root. Reading it through here means a UI
     //      addition later (storage picker) needs no change to this method.
@@ -276,18 +278,21 @@ bool Moonraker::upload(PrintHostUpload upload_data, ProgressFn progress_fn, Erro
     //      servers that don't use it ignore the unknown form field.
     const std::string plateindex = upload_data.extended("plateindex");
 
-    BOOST_LOG_TRIVIAL(info) << boost::format("%1%: Uploading file %2% to %3% (root=%4%, filename=%5%, plateindex=%6%, start_print=%7%)")
+    BOOST_LOG_TRIVIAL(info) << boost::format("%1%: Uploading file %2% to %3% (root=%4%, path=%5%, plateindex=%6%, start_print=%7%)")
         % name
         % upload_data.source_path
         % url
         % root
-        % upload_filename.string()
+        % upload_full_path
         % (plateindex.empty() ? "-" : plateindex)
         % (want_start ? "true" : "false");
 
     auto http = Http::post(std::move(url));
     set_auth(http);
     http.form_add("root", root);
+    // The folder typed in the send dialog, relative to the root; Moonraker creates it if needed
+    if (!upload_parent_path.empty())
+        http.form_add("path", upload_parent_path);
     if (!plateindex.empty())
         http.form_add("plateindex", plateindex);
     http.form_add("print", want_start ? "true" : "false");
@@ -313,18 +318,18 @@ bool Moonraker::upload(PrintHostUpload upload_data, ProgressFn progress_fn, Erro
                 } else {
                     //ORCA: fallback if the server response omits item.path (older Moonraker, or
                     //      a buddy-fork that returns a slimmer envelope). Use the original filename.
-                    uploaded_path = upload_filename.string();
+                    uploaded_path = upload_full_path;
                     BOOST_LOG_TRIVIAL(warning) << boost::format(
-                        "%1%: upload response missing item.path, falling back to original filename `%2%`")
+                        "%1%: upload response missing item.path, falling back to original path `%2%`")
                         % name % uploaded_path;
                 }
                 moonraker_started_print = ptree.get<bool>("print_started", false) ||
                                           ptree.get<bool>("print_queued", false);
             } catch (const std::exception &ex) {
                 BOOST_LOG_TRIVIAL(warning) << boost::format(
-                    "%1%: could not parse upload response (%2%); falling back to original filename")
+                    "%1%: could not parse upload response (%2%); falling back to original path")
                     % name % ex.what();
-                uploaded_path = upload_filename.string();
+                uploaded_path = upload_full_path;
             }
         })
         .on_error([&](std::string body, std::string error, unsigned status) {
