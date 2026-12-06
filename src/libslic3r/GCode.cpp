@@ -9533,8 +9533,9 @@ double GCode::extrusion_mm3_per_mm(const ExtrusionPath &path, bool on_first_laye
         }
     }
 
-    // Orca: an inner wall lifted half a layer for staggered perimeters.
-    if (path.role() == erPerimeter && !sloped && !path.z_contoured && !is_approx(path.z_offset, 0.f))
+    // Orca: a wall lifted half a layer for staggered perimeters. Brick layers raise every piece of an odd inset,
+    // its overhang and scarf pieces included, so the ratio follows the lift rather than the role.
+    if (!path.z_contoured && !is_approx(path.z_offset, 0.f))
         _mm3_per_mm *= m_config.staggered_perimeter_flow_ratio;
 
     // Mixed-color sublayer: scale the flow down to the sub-layer's share of the layer height.
