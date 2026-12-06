@@ -11,6 +11,22 @@ same as upstream's.
 
 Nothing at the moment.
 
+## 2026-12-06: bug hunt, round 6
+
+Re-checked the round 5 fixes, audited the Qidi X-Max 3 profiles and Klipper G-code, and reviewed the older fork
+features (smarter aux fan, extra start time, motor resonance avoidance, Shake&Tune import). (8dc3d58a2)
+
+- Mid-layer pause comes before the purge into the paused object again (with multi-material wipe into objects, the
+  round 5 change let the purge cover a magnet cavity first).
+- Texture lookups never go up to a drive or file system root (or one folder below it).
+- Temperature drop: `M109 R` sets the temperature the drop counts from; on one-nozzle printers every temperature line
+  counts for the active filament.
+- The aux fan overhang boost also catches a layer that continues the previous layer's overhang or bridge.
+- Motor resonance avoidance with "nearest" no longer slows the export on long curved walls.
+- Found in the Qidi X-Max 3 start G-code (upstream, not changed here; see FORK_TODO.md): the chamber is never waited
+  for, and the exhaust fan gets two commands. The fork's own Klipper G-code and the Qidi profiles otherwise checked
+  out clean.
+
 ## 2026-12-06: bug hunt, round 5
 
 Reviewed the four new features, re-checked the round 4 fixes, and looked at the calibration tools for the first time.
