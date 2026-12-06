@@ -786,6 +786,33 @@ TEST_CASE("A project whose components reference themselves fails to load", "[3mf
     REQUIRE_FALSE(loaded);
 }
 
+TEST_CASE("A project loads only if its vertex coordinates are finite and in range", "[3mf][Regression]")
+{
+    // 1e40 is past the float range and parses as inf; 1e30 is a finite float whose scaled
+    // coordinate would overflow coord_t. 1e5 mm is large, but a valid coordinate.
+    const auto        row        = GENERATE(table<std::string, bool>({
+        { "nan", false }, { "inf", false }, { "-1e40", false }, { "1e30", false }, { "-1e30", false }, { "1e5", true } }));
+    const std::string coordinate = std::get<0>(row);
+    const bool        valid      = std::get<1>(row);
+    INFO("vertex x = " << coordinate);
+
+    ScopedTemporaryFile temp(".3mf");
+    store_painted_cube(temp.string());
+    REQUIRE(rewrite_3mf_entries(temp.string(), [&coordinate](std::string& name, std::string& data) {
+        if (!boost::algorithm::ends_with(name, ".model") || data.find("<vertex ") == std::string::npos)
+            return false;
+        data = std::regex_replace(data, std::regex("<vertex x=\"[^\"]*\""), "<vertex x=\"" + coordinate + "\"",
+                                  std::regex_constants::format_first_only);
+        return true;
+    }));
+
+    ScopedTemporaryDir backup_dir("orca_vertex_dst");
+    Model              model;
+    bool               loaded = !valid;
+    REQUIRE_NOTHROW(loaded = load_project(temp.string(), model, backup_dir));
+    CHECK(loaded == valid);
+}
+
 TEST_CASE("Components that share an off-center mesh keep their placement", "[3mf][Regression]")
 {
     // The importer centers a mesh on its first use and shares it with every later component that uses it, so each

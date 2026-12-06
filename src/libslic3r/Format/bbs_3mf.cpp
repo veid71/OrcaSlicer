@@ -569,6 +569,22 @@ float bbs_get_attribute_value_float(const char** attributes, unsigned int attrib
     return value;
 }
 
+// A vertex coordinate that is not a finite number ("nan", "inf", or a literal past the
+// float range, which parses as inf) crashed qhull in ModelVolume's convex hull while the
+// file was still loading. A finite one past this bound (in mm, after the unit factor) is
+// no printable model either, and scale_() of it can overflow coord_t when sliced.
+static constexpr float BBS_MAX_VERTEX_COORDINATE = 1e9f;
+
+// Returns why a parsed vertex cannot be loaded, or nullptr if it can.
+static const char* bbs_invalid_vertex_reason(const Slic3r::Vec3f &v)
+{
+    if (! v.allFinite())
+        return "Invalid vertex coordinate: not a finite number";
+    if (v.cwiseAbs().maxCoeff() > BBS_MAX_VERTEX_COORDINATE)
+        return "Invalid vertex coordinate: out of range";
+    return nullptr;
+}
+
 int bbs_get_attribute_value_int(const char** attributes, unsigned int attributes_size, const char* attribute_key)
 {
     int value = 0;
@@ -4091,10 +4107,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             const Vec3f v(m_unit_factor * bbs_get_attribute_value_float(attributes, num_attributes, X_ATTR),
                           m_unit_factor * bbs_get_attribute_value_float(attributes, num_attributes, Y_ATTR),
                           m_unit_factor * bbs_get_attribute_value_float(attributes, num_attributes, Z_ATTR));
-            // A non-finite coordinate ("nan", "inf") used to be accepted and crashed
-            // qhull in ModelVolume's convex hull while the file was still loading. Refuse the file.
-            if (! v.allFinite()) {
-                _stop_xml_parser("Invalid vertex coordinate: not a finite number");
+            if (const char *reason = bbs_invalid_vertex_reason(v); reason != nullptr) {
+                _stop_xml_parser(reason);
                 return true;   // the parser is stopped; returning false would overwrite the message
             }
             m_curr_object->geometry.vertices.emplace_back(v);
@@ -6012,10 +6026,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             const Vec3f v(object_unit_factor * bbs_get_attribute_value_float(attributes, num_attributes, X_ATTR),
                           object_unit_factor * bbs_get_attribute_value_float(attributes, num_attributes, Y_ATTR),
                           object_unit_factor * bbs_get_attribute_value_float(attributes, num_attributes, Z_ATTR));
-            // See _BBS_3MF_Importer::_handle_start_vertex: a non-finite coordinate
-            // crashed qhull while the file loaded. The dispatcher stops this parser on `false`.
-            if (! v.allFinite()) {
-                obj_parse_error_message = "Invalid vertex coordinate: not a finite number";
+            // The dispatcher stops this parser on `false`.
+            if (const char *reason = bbs_invalid_vertex_reason(v); reason != nullptr) {
+                obj_parse_error_message = reason;
                 return false;
             }
             current_object->geometry.vertices.emplace_back(v);
