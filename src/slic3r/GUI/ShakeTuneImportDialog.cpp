@@ -810,6 +810,10 @@ ShakeTuneImportDialog::ShakeTuneImportDialog(wxWindow *parent, const DynamicPrin
 
 ShakeTuneImportDialog::~ShakeTuneImportDialog()
 {
+    // A job that finished before the cancel is still finalized, uncancelled, while waiting below: its
+    // finalize must neither touch the dialog nor queue the next job (fetching the recordings starts a
+    // download), which this wait would then sit through.
+    m_closing = true;
     m_worker->cancel_all();
     m_worker->wait_for_idle();
 }
@@ -871,7 +875,7 @@ void ShakeTuneImportDialog::fetch_printer()
                 catch (const std::exception &ex) { result->error = ex.what(); }
                 eptr = nullptr;
             }
-            if (canceled)
+            if (canceled || m_closing)
                 return;
             m_motion     = result->motion;
             m_recordings = result->recordings;
@@ -918,12 +922,11 @@ void ShakeTuneImportDialog::analyse_remote(size_t index)
                 return;
             }
             std::vector<ShakeTune::Measurement> measurements;
-            if (ctl.was_canceled() || !ShakeTune::parse_stdata(bytes, measurements, result->error))
+            const ShakeTune::CancelCheck cancelled = [&ctl] { return ctl.was_canceled(); };
+            if (!ShakeTune::parse_stdata(bytes, measurements, result->error, ShakeTune::STDATA_MAX_TEXT_SIZE, cancelled))
                 return;
             bytes.clear();
-            if (ctl.was_canceled())
-                return;
-            result->profile = ShakeTune::analyze_vibrations(measurements, max_freq, result->error, kinematics);
+            result->profile = ShakeTune::analyze_vibrations(measurements, max_freq, result->error, kinematics, cancelled);
         },
         [this, result](bool canceled, std::exception_ptr &eptr) {
             if (eptr) {
@@ -931,7 +934,7 @@ void ShakeTuneImportDialog::analyse_remote(size_t index)
                 catch (const std::exception &ex) { result->error = ex.what(); }
                 eptr = nullptr;
             }
-            if (canceled)
+            if (canceled || m_closing)
                 return;
             if (!result->profile) {
                 set_status(format_wxstr(_L("Could not analyse the vibrations profile: %1%"), from_u8(result->error)), true);
@@ -955,10 +958,11 @@ void ShakeTuneImportDialog::analyse_file(const std::string &path)
     set_status(_L("Analysing the vibrations profile…"));
     replace_job(*m_worker,
         [result, path, max_freq, kinematics](Job::Ctl &ctl) {
+            const ShakeTune::CancelCheck        cancelled = [&ctl] { return ctl.was_canceled(); };
             std::vector<ShakeTune::Measurement> measurements;
-            if (!ShakeTune::load_stdata(path, measurements, result->error) || ctl.was_canceled())
+            if (!ShakeTune::load_stdata(path, measurements, result->error, cancelled))
                 return;
-            result->profile = ShakeTune::analyze_vibrations(measurements, max_freq, result->error, kinematics);
+            result->profile = ShakeTune::analyze_vibrations(measurements, max_freq, result->error, kinematics, cancelled);
         },
         [this, result](bool canceled, std::exception_ptr &eptr) {
             if (eptr) {
@@ -966,7 +970,7 @@ void ShakeTuneImportDialog::analyse_file(const std::string &path)
                 catch (const std::exception &ex) { result->error = ex.what(); }
                 eptr = nullptr;
             }
-            if (canceled)
+            if (canceled || m_closing)
                 return;
             if (!result->profile) {
                 set_status(format_wxstr(_L("Could not analyse the vibrations profile: %1%"), from_u8(result->error)), true);

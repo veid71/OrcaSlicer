@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstddef>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -26,14 +27,18 @@ struct Measurement
     std::string                        kinematics;
 };
 
+// Polled during the long steps (decompressing, parsing, the spectra of the recordings); when it
+// returns true, the step stops and fails with "cancelled" as its error. An empty one never cancels.
+using CancelCheck = std::function<bool()>;
+
 // A .stdata file is a zstd stream of JSON lines, one {"name": ..., "samples": [[t, x, y, z], ...]}
 // object per recording, among other keys; lines without "samples" are skipped. Shake&Tune keeps these
 // next to its graphs only with keep_raw_data: True. Parsing fails if the decompressed text would
 // exceed max_text_size bytes, so a small crafted file cannot exhaust memory.
 constexpr size_t STDATA_MAX_TEXT_SIZE = size_t(1) << 30;
 bool parse_stdata(const std::string &compressed, std::vector<Measurement> &out, std::string &error,
-                  size_t max_text_size = STDATA_MAX_TEXT_SIZE);
-bool load_stdata(const std::string &path, std::vector<Measurement> &out, std::string &error);
+                  size_t max_text_size = STDATA_MAX_TEXT_SIZE, const CancelCheck &cancelled = {});
+bool load_stdata(const std::string &path, std::vector<Measurement> &out, std::string &error, const CancelCheck &cancelled = {});
 
 // Power spectral density of one recording, summed over the three accelerometer axes.
 struct FrequencyResponse
@@ -100,8 +105,9 @@ constexpr double DEFAULT_VIBRATIONS_MAX_FREQ = 1000.;
 using VibrationsEnergy = std::map<double, std::map<double, double>>;
 
 // Energy of every vibrations recording in `measurements`. Recordings named otherwise are ignored,
-// and recordings too short to analyse are counted in `unusable`.
-VibrationsEnergy vibrations_energy(const std::vector<Measurement> &measurements, double max_freq, size_t *unusable = nullptr);
+// and recordings too short to analyse are counted in `unusable`. Empty when cancelled.
+VibrationsEnergy vibrations_energy(const std::vector<Measurement> &measurements, double max_freq, size_t *unusable = nullptr,
+                                   const CancelCheck &cancelled = {});
 
 // The analysis proper, from the per-recording energies. It uses the recordings along the motors' directions: 45 and 135
 // degrees for CoreXY, 0 and 90 otherwise. A profile recorded along more directions (Shake&Tune's ANGLES argument) can
@@ -113,6 +119,7 @@ std::optional<VibrationsProfile> analyze_vibrations_energy(const VibrationsEnerg
 // vibrations_energy() followed by analyze_vibrations_energy(). Kinematics recorded in the file, being those of the
 // printer that made it, take the place of `kinematics`.
 std::optional<VibrationsProfile> analyze_vibrations(const std::vector<Measurement> &measurements, double max_freq,
-                                                    std::string &error, std::optional<MotorKinematics> kinematics = std::nullopt);
+                                                    std::string &error, std::optional<MotorKinematics> kinematics = std::nullopt,
+                                                    const CancelCheck &cancelled = {});
 
 } // namespace Slic3r::ShakeTune

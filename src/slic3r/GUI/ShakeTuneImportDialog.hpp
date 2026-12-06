@@ -137,6 +137,8 @@ private:
     std::optional<ShakeTune::KlipperMotion>     m_motion;
     std::vector<ShakeTune::RemoteRecording>     m_recordings;
     DynamicPrintConfig                          m_changes;
+    // Set by the destructor: job finalizers then leave the dialog alone.
+    bool                                        m_closing{ false };
 
     ::ComboBox      *m_recording_combo{ nullptr };
     ::Button        *m_open_file_btn{ nullptr };

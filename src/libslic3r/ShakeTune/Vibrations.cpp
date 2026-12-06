@@ -400,7 +400,8 @@ SpeedBand band_around_peak(const std::vector<double> &speeds, const std::vector<
 
 } // namespace
 
-bool parse_stdata(const std::string &compressed, std::vector<Measurement> &out, std::string &error, size_t max_text_size)
+bool parse_stdata(const std::string &compressed, std::vector<Measurement> &out, std::string &error, size_t max_text_size,
+                  const CancelCheck &cancelled)
 {
     out.clear();
     std::string   text;
@@ -414,6 +415,11 @@ bool parse_stdata(const std::string &compressed, std::vector<Measurement> &out, 
     ZSTD_inBuffer     in{ compressed.data(), compressed.size(), 0 };
     size_t            ret = 1;
     for (;;) {
+        if (cancelled && cancelled()) {
+            error = "cancelled";
+            ZSTD_freeDStream(ds);
+            return false;
+        }
         ZSTD_outBuffer o{ buffer.data(), buffer.size(), 0 };
         ret = ZSTD_decompressStream(ds, &o, &in);
         if (ZSTD_isError(ret)) {
@@ -442,6 +448,11 @@ bool parse_stdata(const std::string &compressed, std::vector<Measurement> &out, 
 
     size_t line_no = 0;
     for (size_t pos = 0; pos < text.size();) {
+        if (cancelled && cancelled()) {
+            error = "cancelled";
+            out.clear();
+            return false;
+        }
         size_t eol = text.find('\n', pos);
         if (eol == std::string::npos)
             eol = text.size();
@@ -482,7 +493,7 @@ bool parse_stdata(const std::string &compressed, std::vector<Measurement> &out, 
     return true;
 }
 
-bool load_stdata(const std::string &path, std::vector<Measurement> &out, std::string &error)
+bool load_stdata(const std::string &path, std::vector<Measurement> &out, std::string &error, const CancelCheck &cancelled)
 {
     boost::nowide::ifstream f(path, std::ios::binary);
     if (!f) {
@@ -490,7 +501,7 @@ bool load_stdata(const std::string &path, std::vector<Measurement> &out, std::st
         return false;
     }
     const std::string bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-    return parse_stdata(bytes, out, error);
+    return parse_stdata(bytes, out, error, STDATA_MAX_TEXT_SIZE, cancelled);
 }
 
 std::optional<FrequencyResponse> frequency_response(const std::vector<std::array<double, 4>> &samples)
@@ -570,12 +581,15 @@ bool parse_vibrations_measurement_name(const std::string &name, double &angle, d
     return false;
 }
 
-VibrationsEnergy vibrations_energy(const std::vector<Measurement> &measurements, double max_freq, size_t *unusable)
+VibrationsEnergy vibrations_energy(const std::vector<Measurement> &measurements, double max_freq, size_t *unusable,
+                                   const CancelCheck &cancelled)
 {
     VibrationsEnergy energy;
     if (unusable)
         *unusable = 0;
     for (const Measurement &m : measurements) {
+        if (cancelled && cancelled())
+            return {};
         double angle, speed;
         if (!parse_vibrations_measurement_name(m.name, angle, speed))
             continue;
@@ -596,10 +610,15 @@ VibrationsEnergy vibrations_energy(const std::vector<Measurement> &measurements,
 }
 
 std::optional<VibrationsProfile> analyze_vibrations(const std::vector<Measurement> &measurements, double max_freq,
-                                                    std::string &error, std::optional<MotorKinematics> kinematics)
+                                                    std::string &error, std::optional<MotorKinematics> kinematics,
+                                                    const CancelCheck &cancelled)
 {
     size_t                 unusable = 0;
-    const VibrationsEnergy energy   = vibrations_energy(measurements, max_freq, &unusable);
+    const VibrationsEnergy energy   = vibrations_energy(measurements, max_freq, &unusable, cancelled);
+    if (cancelled && cancelled()) {
+        error = "cancelled";
+        return std::nullopt;
+    }
     if (energy.empty()) {
         error = unusable > 0 ? "the vibrations recordings are too short to analyse"
                              : "this is not a vibrations profile (CREATE_VIBRATIONS_PROFILE) recording";

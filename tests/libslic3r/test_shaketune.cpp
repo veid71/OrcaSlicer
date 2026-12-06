@@ -277,6 +277,20 @@ TEST_CASE("A .stdata file that decompresses past the size limit is rejected", "[
     CHECK(error.find("no measurements") != std::string::npos);
 }
 
+TEST_CASE("Reading and analysing a vibrations profile stop when cancelled", "[ShakeTune]")
+{
+    const CancelCheck        cancelled = [] { return true; };
+    std::vector<Measurement> m;
+    std::string              error;
+    CHECK_FALSE(load_stdata(std::string(TEST_DATA_DIR) + "/shaketune/tiny.stdata", m, error, cancelled));
+    CHECK(error == "cancelled");
+    CHECK(m.empty());
+
+    error.clear();
+    CHECK_FALSE(analyze_vibrations(synthetic_vibrations_profile(true), DEFAULT_VIBRATIONS_MAX_FREQ, error, std::nullopt, cancelled).has_value());
+    CHECK(error == "cancelled");
+}
+
 TEST_CASE("Frequency response peaks at the frequency of a pure tone", "[ShakeTune]")
 {
     std::vector<std::array<double, 4>> samples;
