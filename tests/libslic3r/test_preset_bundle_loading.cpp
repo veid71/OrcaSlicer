@@ -391,6 +391,46 @@ TEST_CASE("A subscribed bundle's scripts are foreign until the user has them", "
     CHECK(bundle.foreign_post_process_scripts(presets).empty());
 }
 
+TEST_CASE("A preset whose inherits chain loops back has no base", "[Preset][Bundle][Regression]")
+{
+    PresetBundle bundle;
+    for (const auto &[name, parent] : {std::pair<std::string, std::string>{"A", "B"}, {"B", "A"}, {"Self", "Self"}}) {
+        DynamicPrintConfig config(bundle.prints.default_preset().config);
+        config.option<ConfigOptionString>(BBL_JSON_KEY_INHERITS, true)->value = parent;
+        bundle.prints.load_preset(name + ".json", name, std::move(config), false);
+    }
+    for (const char *name : {"A", "B", "Self"}) {
+        const Preset *preset = bundle.prints.find_preset(name);
+        REQUIRE(preset != nullptr);
+        CHECK(bundle.prints.get_preset_base(*preset) == nullptr);
+    }
+}
+
+TEST_CASE("Importing a preset that inherits itself is refused", "[Preset][Bundle][Regression]")
+{
+    ScopedTemporaryDir temp_dir;
+    PresetBundle       bundle;
+    const fs::path     user_root = temp_dir.path() / "user";
+    fs::create_directories(user_root);
+    bundle.prints.update_user_presets_directory(user_root.string(), PRESET_PRINT_NAME);
+
+    PresetsConfigSubstitutions substitutions;
+    std::vector<std::string>   result;
+    int                        overwrite = 0;
+    std::string                root_file = (temp_dir.path() / "root" / "Mine.json").string();
+    write_print_preset(bundle.prints.default_preset().config, root_file, "Mine");
+    REQUIRE(bundle.import_json_presets(substitutions, root_file, [](std::string const &) { return 1; },
+                                       ForwardCompatibilitySubstitutionRule::Disable, overwrite, result));
+
+    std::string looped_file = (temp_dir.path() / "looped" / "Mine.json").string();
+    write_print_preset(bundle.prints.default_preset().config, looped_file, "Mine", "Mine");
+    CHECK_FALSE(bundle.import_json_presets(substitutions, looped_file, [](std::string const &) { return 1; },
+                                           ForwardCompatibilitySubstitutionRule::Disable, overwrite, result));
+    const Preset *mine = bundle.prints.find_preset("Mine");
+    REQUIRE(mine != nullptr);
+    CHECK(mine->inherits().empty());
+}
+
 TEST_CASE("Current vendor type tolerates missing printer model", "[Preset][Bundle]")
 {
     PresetBundle bundle;

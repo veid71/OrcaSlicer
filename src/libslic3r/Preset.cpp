@@ -3939,13 +3939,15 @@ const Preset* PresetCollection::get_preset_parent(const Preset& child) const
 
 const Preset *PresetCollection::get_preset_base(const Preset &child) const
 {
-    if (child.is_system || child.is_default)
-        return &child;
-    // Handle user preset
-    if (child.inherits().empty())
-        return &child; // this is user root
-    auto inherits = find_preset2(child.inherits(), true);
-    return inherits ? get_preset_base(*inherits) : nullptr;
+    // Walk up to a system, default or user root preset. A chain that loops back, which an edited or imported
+    // preset inheriting itself or its own child makes, has no base.
+    std::set<const Preset *> visited;
+    for (const Preset *preset = &child; preset != nullptr && visited.insert(preset).second;
+         preset = find_preset2(preset->inherits(), true)) {
+        if (preset->is_system || preset->is_default || preset->inherits().empty())
+            return preset;
+    }
+    return nullptr;
 }
 
 // Return vendor of the first parent profile, for which the vendor is defined, or null if such profile does not exist.
@@ -3953,13 +3955,15 @@ PresetWithVendorProfile PresetCollection::get_preset_with_vendor_profile(const P
 {
 	const Preset		*p = &preset;
 	const VendorProfile *v = nullptr;
+	// Bounded, as an inherits chain may loop back (see get_preset_base()).
+	size_t steps = 0;
 	do {
 		if (p->vendor != nullptr) {
 			v = p->vendor;
 			break;
 		}
 		p = this->get_preset_parent(*p);
-	} while (p != nullptr);
+	} while (p != nullptr && ++steps <= m_presets.size());
 	return PresetWithVendorProfile(preset, v);
 }
 

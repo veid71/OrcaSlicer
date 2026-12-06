@@ -2696,6 +2696,10 @@ bool PresetBundle::import_json_presets(PresetsConfigSubstitutions &            s
             ConfigOptionString *option_str = dynamic_cast<ConfigOptionString *>(inherits_config);
             inherits_value                 = option_str->value;
             inherit_preset                 = collection->find_preset2(inherits_value, true);
+            if (inherit_preset != nullptr && inherit_preset->name == preset_name) {
+                BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << " Preset inherits itself, not loading: " << preset_name;
+                return false;
+            }
             Preset::normalize_inherits(config, inherit_preset);
             if (inherit_preset)
                 inherits_value = inherit_preset->name;  // keep the base_id redo below in sync
