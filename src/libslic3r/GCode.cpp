@@ -1707,9 +1707,13 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
 
         double current_z = gcodegen.writer().get_position().z();
 
-
-        if (z == -1.) // in case no specific z was provided, print at current_z pos
+        if (z == -1.) { // in case no specific z was provided, print at current_z pos
             z = current_z;
+            // Orca: a staggered (brick layer) wall printed last before the tool change leaves the nozzle raised above
+            // the layer; the tower prints at the layer's height, not half a layer above it.
+            if (gcodegen.m_nominal_z > 0. && !gcodegen.config().belt_printer.value && z > gcodegen.m_nominal_z + EPSILON)
+                z = gcodegen.m_nominal_z;
+        }
 
         const bool needs_toolchange = gcodegen.writer().need_toolchange(new_extruder_id);
         const bool will_go_down     = !is_approx(z, current_z);
