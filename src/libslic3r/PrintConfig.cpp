@@ -1715,6 +1715,49 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.emplace_back("95%");
     def->set_default_value(new ConfigOptionEnumsGeneric{ (int)Overhang_threshold_bridge });
 
+    def = this->add("overhang_fan_by_degree", coBools);
+    def->label = L("Overhang fan speed by degree");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Set the part cooling fan speed of overhang walls by how far they overhang, instead of using one overhang fan "
+                     "speed for all of them. Each wall section gets the fan speed of its range: 10-25%, 25-50%, 50-75% or 75-100% "
+                     "of the line width unsupported by the layer below, the same ranges as the overhang speeds.\n\n"
+                     "Only overhangs past the 'Overhang cooling activation threshold' are cooled this way. Bridges, and with the threshold "
+                     "at 0% the outer wall sections that overhang less than 10%, keep using the 'Overhangs and external bridges fan "
+                     "speed'.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBools{ false });
+
+    // ORCA: The defaults rise from a gentle 40% for slight overhangs to the full fan for the steepest, which are the ones
+    // that droop. They only apply once overhang_fan_by_degree is turned on.
+    const char *overhang_fan_speed_by_degree_tooltip = L("Part cooling fan speed for overhang walls, by how much of their line width "
+                                                         "overhangs the layer below. Slight overhangs usually print well with less "
+                                                         "cooling, which keeps layers bonded and reduces warping, while steep ones need "
+                                                         "more to stop them drooping.\n\n"
+                                                         "The fan never runs slower than the regular part cooling fan speed of the layer, "
+                                                         "so a lower value has no effect.");
+    struct OverhangFanBand { const char *key; const char *label; const char *full_label; int default_speed; };
+    const OverhangFanBand overhang_fan_bands[] = {
+        // xgettext:no-c-format, no-boost-format
+        {"overhang_fan_speed_1_4", "10-25%", L("Overhang fan speed 10-25%"), 40},
+        // xgettext:no-c-format, no-boost-format
+        {"overhang_fan_speed_2_4", "25-50%", L("Overhang fan speed 25-50%"), 60},
+        // xgettext:no-c-format, no-boost-format
+        {"overhang_fan_speed_3_4", "50-75%", L("Overhang fan speed 50-75%"), 80},
+        // xgettext:no-c-format, no-boost-format
+        {"overhang_fan_speed_4_4", "75-100%", L("Overhang fan speed 75-100%"), 100},
+    };
+    for (const OverhangFanBand &band : overhang_fan_bands) {
+        def = this->add(band.key, coInts);
+        def->label = band.label;
+        def->full_label = band.full_label;
+        def->tooltip = overhang_fan_speed_by_degree_tooltip;
+        def->sidetext = "%";
+        def->min = 0;
+        def->max = 100;
+        def->mode = comAdvanced;
+        def->set_default_value(new ConfigOptionInts{ band.default_speed });
+    }
+
     def = this->add("bridge_angle", coFloat);
     def->label = L("External bridge infill direction");
     def->category = L("Strength");

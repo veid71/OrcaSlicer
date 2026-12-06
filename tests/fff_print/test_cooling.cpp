@@ -479,3 +479,169 @@ TEST_CASE("Auxiliary fan only wave overhang markers leave the part fan alone", "
     CHECK(gcode.find("M106 P2 S127") != std::string::npos);
     CHECK(gcode.find("M106 S0") == std::string::npos);
 }
+
+// With overhang fan speed by degree, a start marker carrying an overhang band sets the part fan to that band's speed. A
+// new band changes the fan only when its speed differs, a band no faster than the layer's fan speed returns the fan to
+// it, and a marker without a band takes the single overhang fan speed.
+TEST_CASE("Overhang fan markers with a band set the fan to the band's speed", "[Cooling]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "close_fan_the_first_x_layers", 0 },
+        { "full_fan_speed_layer",         0 },
+        { "fan_min_speed",                20 },
+        { "fan_max_speed",                20 },
+        { "overhang_fan_speed",           30 },
+        { "overhang_fan_speed_1_4",       10 },
+        { "overhang_fan_speed_2_4",       60 },
+        { "overhang_fan_speed_3_4",       60 },
+        { "overhang_fan_speed_4_4",       100 },
+        { "reduce_fan_stop_start_freq",   true },
+    });
+    config.set_key_value("slow_down_layer_time", new ConfigOptionFloats{1000.});
+    config.set_key_value("fan_cooling_layer_time", new ConfigOptionFloats{2000.});
+    PrintConfig print_config;
+    print_config.apply(config, true);
+    GCode gcodegen;
+    gcodegen.apply_print_config(print_config);
+    gcodegen.writer().set_extruders({ 0 });
+    CoolingBuffer buffer(gcodegen);
+    std::string layer = "G1 X0 Y0 F6000\n"
+                        "G1 X20 Y0 E1 F1800\n"
+                        ";_OVERHANG_FAN_START 2\n"
+                        "G1 X20 Y10 E1 F1800\n"
+                        ";_OVERHANG_FAN_START 3\n"
+                        "G1 X20 Y20 E1 F1800\n"
+                        ";_OVERHANG_FAN_START 4\n"
+                        "G1 X10 Y20 E1 F1800\n"
+                        ";_OVERHANG_FAN_START 1\n"
+                        "G1 X0 Y20 E1 F1800\n"
+                        ";_OVERHANG_FAN_START\n"
+                        "G1 X0 Y10 E1 F1800\n"
+                        ";_OVERHANG_FAN_END\n"
+                        "G1 X0 Y0 E1 F1800\n";
+    const std::string gcode = buffer.process_layer(std::move(layer), 3, true);
+
+    std::vector<std::string> fan_commands;
+    std::istringstream input(gcode);
+    std::string line;
+    while (std::getline(input, line))
+        if (line.rfind("M106 S", 0) == 0)
+            fan_commands.push_back(line.substr(0, line.find(' ', 6)));
+    // 20% layer speed (S51), band 2 at 60% (S153), band 3 also at 60% (no command), band 4 at 100% (S255), band 1 at 10%,
+    // which is below the layer speed (back to S51), the single overhang speed of 30% (S76), and the layer speed again.
+    const std::vector<std::string> expected{"M106 S51", "M106 S153", "M106 S255", "M106 S51", "M106 S76", "M106 S51"};
+    CHECK(fan_commands == expected);
+    CHECK(gcode.find(";_OVERHANG_FAN") == std::string::npos);
+}
+
+// Config for slicing a sphere, whose lower half overhangs more the closer it is to the bed: a 20% layer fan speed
+// (S51) and a 30% single overhang fan speed (S76) for overhangs past 10%, and distinct band speeds of 40%, 60%, 80%
+// and 100% (S102, S153, S204, S255).
+static DynamicPrintConfig overhang_fan_by_degree_config(bool by_degree)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "close_fan_the_first_x_layers",   1 },
+        { "enable_arc_fitting",             "disabled" },
+        { "enable_overhang_bridge_fan",     true },
+        { "enable_overhang_speed",          false },
+        { "fan_max_speed",                  20 },
+        { "fan_min_speed",                  20 },
+        { "full_fan_speed_layer",           0 },
+        { "initial_layer_print_height",     0.3 },
+        { "layer_height",                   0.3 },
+        { "overhang_fan_by_degree",         by_degree },
+        { "overhang_fan_speed",             30 },
+        { "overhang_fan_speed_1_4",         40 },
+        { "overhang_fan_speed_2_4",         60 },
+        { "overhang_fan_speed_3_4",         80 },
+        { "overhang_fan_speed_4_4",         100 },
+        { "reduce_fan_stop_start_freq",     true },
+        { "slow_down_for_layer_cooling",    false },
+        { "slowdown_for_curled_perimeters", false },
+    });
+    config.set_key_value("overhang_fan_threshold", new ConfigOptionEnumsGeneric{Overhang_threshold_1_4});
+    config.set_key_value("layer_change_gcode", new ConfigOptionString{";TEST_LAYER_Z=[layer_z]"});
+    return config;
+}
+
+// The G-code commands, without comments or the config block, which records the settings.
+static std::vector<std::string> gcode_commands(const std::string &gcode)
+{
+    std::vector<std::string> commands;
+    std::istringstream input(gcode);
+    std::string line;
+    while (std::getline(input, line)) {
+        if (line.rfind("; CONFIG_BLOCK_START", 0) == 0)
+            break;
+        if (!line.empty() && line.front() != ';')
+            commands.push_back(line);
+    }
+    return commands;
+}
+
+// Part fan speeds (the S value) set after the first layer change, with the Z of the layer they are set on.
+static std::vector<std::pair<double, int>> part_fan_speeds(const std::string &gcode)
+{
+    std::vector<std::pair<double, int>> speeds;
+    std::istringstream input(gcode);
+    std::string line;
+    double z = -1.;
+    while (std::getline(input, line)) {
+        if (line.rfind(";TEST_LAYER_Z=", 0) == 0)
+            z = std::stod(line.substr(14));
+        else if (z >= 0. && line.rfind("M106 S", 0) == 0)
+            speeds.emplace_back(z, std::stoi(line.substr(6)));
+    }
+    return speeds;
+}
+
+TEST_CASE("Overhang band fan speeds leave the G-code unchanged while fan speed by degree is off", "[Cooling]")
+{
+    const TriangleMesh sphere = make_sphere(50.0, PI / 24.0); // 100 mm diameter.
+    const std::string baseline = slice({ sphere }, overhang_fan_by_degree_config(false));
+
+    DynamicPrintConfig config = overhang_fan_by_degree_config(false);
+    config.set_deserialize_strict({
+        { "overhang_fan_speed_1_4", 7 },
+        { "overhang_fan_speed_2_4", 90 },
+        { "overhang_fan_speed_3_4", 13 },
+        { "overhang_fan_speed_4_4", 55 },
+    });
+    const std::string with_other_bands = slice({ sphere }, config);
+
+    // The overhangs are cooled at the single 30% overhang speed, and never at a band speed.
+    const auto speeds = part_fan_speeds(baseline);
+    REQUIRE(std::any_of(speeds.begin(), speeds.end(), [](const auto &speed) { return speed.second == 76; }));
+    for (int band_speed : {102, 153, 204, 255})
+        CHECK(std::none_of(speeds.begin(), speeds.end(), [band_speed](const auto &speed) { return speed.second == band_speed; }));
+    CHECK(gcode_commands(with_other_bands) == gcode_commands(baseline));
+}
+
+// The sphere's lower half overhangs more the lower its layer, so a steeper band's fan speed is set on lower layers on
+// average than a shallower band's.
+TEST_CASE("Steeper overhangs get the fan speed of a steeper band", "[Cooling]")
+{
+    const std::string gcode = slice({ make_sphere(50.0, PI / 24.0) }, overhang_fan_by_degree_config(true)); // 100 mm diameter.
+    const auto speeds = part_fan_speeds(gcode);
+
+    // Band speeds 40%, 60%, 80% and 100%, from the shallowest band to the steepest, with the mean Z they are set at.
+    std::vector<std::pair<int, double>> band_mean_z;
+    for (int band_speed : {102, 153, 204, 255}) {
+        double z_sum = 0.;
+        size_t count = 0;
+        for (const auto &[z, speed] : speeds)
+            if (speed == band_speed) {
+                z_sum += z;
+                ++count;
+            }
+        if (count > 0)
+            band_mean_z.emplace_back(band_speed, z_sum / double(count));
+    }
+    REQUIRE(band_mean_z.size() >= 3);
+    for (size_t i = 1; i < band_mean_z.size(); ++i) {
+        CAPTURE(band_mean_z[i - 1].first, band_mean_z[i].first);
+        CHECK(band_mean_z[i].second < band_mean_z[i - 1].second);
+    }
+}

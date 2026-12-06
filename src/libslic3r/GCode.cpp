@@ -3459,6 +3459,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     m_last_layer_accumulated_mass = 0.0;
     m_is_role_based_fan_on.fill(false);
     m_role_based_fan_marker_layer.fill(-1);
+    m_overhang_fan_marker_band = 0;
     m_wave_fan_marker.clear();
     m_wave_temp_override = 0;
     m_wave_temp_restore  = 0;
@@ -9506,6 +9507,19 @@ static bool overhang_fan_active(float overlap, int overhang_fan_threshold, Extru
     return overlap_threshold >= 0.f && overlap <= overlap_threshold;
 }
 
+// ORCA: With overhang_fan_by_degree, the overhang band (1-4) whose fan speed a part the overhang fan cools prints with,
+// or 0 for the single overhang_fan_speed. Bridges keep the single speed, overhang perimeters (printed over nothing)
+// take the steepest band, and walls take the band of their overlap. A wall part under 10% overhang is cooled only
+// with the 0% threshold, at the single speed.
+static int overhang_fan_band(float overlap, ExtrusionRole role, bool by_degree)
+{
+    if (!by_degree || role == erBridgeInfill || role == erInternalBridgeInfill)
+        return 0;
+    if (role == erOverhangPerimeter)
+        return 4;
+    return overhang_band(overlap);
+}
+
 Vec3d GCode::path_slicing_point(const ExtrusionPath &path) const
 {
     return {unscale<double>(path.first_point().x()), unscale<double>(path.first_point().y()),
@@ -10122,6 +10136,9 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     // A uniform fan state can be represented by the normal path-wide marker. Only a
     // transition within the path requires point-by-point emission.
     bool path_overhang_fan_active = false;
+    // ORCA: The overhang band whose fan speed the path prints with, 0 for overhang_fan_speed.
+    int  path_overhang_fan_band   = 0;
+    const bool overhang_fan_by_degree = FILAMENT_CONFIG(enable_overhang_bridge_fan) && FILAMENT_CONFIG(overhang_fan_by_degree);
     std::vector<ProcessedPoint> new_points {};
 
     const bool need_overhang_detection = NOZZLE_CONFIG(enable_overhang_speed) ||
@@ -10147,8 +10164,12 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             // Bridges and overhang perimeters are cooled regardless of overlap.
             float fan_overlap_threshold = -1.f;
             if (FILAMENT_CONFIG(enable_overhang_bridge_fan) && m_enable_cooling_markers && path.role() != erBridgeInfill &&
-                path.role() != erOverhangPerimeter)
+                path.role() != erOverhangPerimeter) {
                 fan_overlap_threshold = overhang_fan_overlap_threshold(FILAMENT_CONFIG(overhang_fan_threshold));
+                // ORCA: The 0% threshold cools every outer wall throughout, so the fan speed only changes where a band starts.
+                if (overhang_fan_by_degree && fan_overlap_threshold < 0.f && is_external_perimeter(path.role()))
+                    fan_overlap_threshold = overhang_fan_overlap_threshold(Overhang_threshold_1_4);
+            }
 
             if (NOZZLE_CONFIG(slowdown_for_curled_perimeters)){
                 const FloatOrPercent fully_unsupported_speed = path.role() == erBridgeInfill ?
@@ -10174,7 +10195,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
 
                 new_points = m_extrusion_quality_estimator.estimate_extrusion_quality(path, overhang_overlap_levels, dynamic_overhang_speeds,
                                                                               ref_speed, speed, NOZZLE_CONFIG(slowdown_for_curled_perimeters),
-                                                                              fan_overlap_threshold);
+                                                                              fan_overlap_threshold, overhang_fan_by_degree);
         	}else{
                 ConfigOptionFloatsOrPercents dynamic_overhang_speeds(
                                                                      {FloatOrPercent{100, true},
@@ -10194,7 +10215,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
 
                 new_points = m_extrusion_quality_estimator.estimate_extrusion_quality(path, overhang_overlap_levels, dynamic_overhang_speeds,
                                                                               ref_speed, speed, NOZZLE_CONFIG(slowdown_for_curled_perimeters),
-                                                                              fan_overlap_threshold);
+                                                                              fan_overlap_threshold, overhang_fan_by_degree);
             }
             if (!NOZZLE_CONFIG(enable_overhang_speed))
                 for (ProcessedPoint &point : new_points)
@@ -10203,13 +10224,20 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                 [speed](const ProcessedPoint &point) { return fabs(double(point.speed) - speed) > 1; }); // Ignore small speed variations (under 1mm/sec)
             if (FILAMENT_CONFIG(enable_overhang_bridge_fan) && m_enable_cooling_markers && fan_overlap_threshold >= 0.f &&
                 !new_points.empty()) {
-                path_overhang_fan_active = new_points.front().overlap <= fan_overlap_threshold;
+                // 0 with the fan off, else 1 + the band of its speed.
+                const auto fan_state = [threshold = FILAMENT_CONFIG(overhang_fan_threshold), role = path.role(),
+                                        overhang_fan_by_degree](float overlap) {
+                    return overhang_fan_active(overlap, threshold, role) ? 1 + overhang_fan_band(overlap, role, overhang_fan_by_degree) : 0;
+                };
+                const int front_fan_state = fan_state(new_points.front().overlap);
+                path_overhang_fan_active  = front_fan_state != 0;
+                path_overhang_fan_band    = std::max(0, front_fan_state - 1);
                 // An overhang-fan state change needs separate extrusion moves so the cooling buffer can insert
                 // the corresponding fan command between them.
                 requires_segmented_extrusion = requires_segmented_extrusion ||
-                    std::adjacent_find(new_points.begin(), new_points.end(), [fan_overlap_threshold](const ProcessedPoint &previous,
-                                                                                                      const ProcessedPoint &current) {
-                        return (previous.overlap <= fan_overlap_threshold) != (current.overlap <= fan_overlap_threshold);
+                    std::adjacent_find(new_points.begin(), new_points.end(), [&fan_state](const ProcessedPoint &previous,
+                                                                                          const ProcessedPoint &current) {
+                        return fan_state(previous.overlap) != fan_state(current.overlap);
                     }) != new_points.end();
             }
     }
@@ -10410,6 +10438,8 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         (path.role() == erBridgeInfill || path.role() == erOverhangPerimeter ||
          (overhang_fan_threshold == Overhang_threshold_none && is_external_perimeter(path.role()))))
         path_overhang_fan_active = true;
+    if (path.role() == erOverhangPerimeter)
+        path_overhang_fan_band = overhang_fan_band(0.f, path.role(), overhang_fan_by_degree);
 
     //    { "0%", Overhang_threshold_none },
     //    { "10%", Overhang_threshold_1_4 },
@@ -10448,18 +10478,29 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     }
 
     // Change fan speed based on current extrusion role
-    auto append_role_based_fan_marker = [this, &gcode](const ExtrusionRole role, const std::string_view& marker_prefix, const bool fan_on) {
+    // band: the overhang band an overhang fan marker carries (overhang_fan_by_degree), 0 for none. A change of band
+    // starts the overhang fan again with the new band; CoolingBuffer changes the fan only if its speed changes.
+    auto append_role_based_fan_marker = [this, &gcode](const ExtrusionRole role, const std::string_view& marker_prefix, const bool fan_on,
+                                                       const int band = 0) {
         assert(m_enable_cooling_markers);
 
         if (fan_on) {
             // Orca: CoolingBuffer consumes role fan markers per layer, so continuing
             // role-based fan regions need a fresh START marker on each new layer.
-            if (!m_is_role_based_fan_on[role] || m_role_based_fan_marker_layer[role] != m_layer_index) {
+            const bool band_changed = role == erOverhangPerimeter && band != m_overhang_fan_marker_band;
+            if (!m_is_role_based_fan_on[role] || m_role_based_fan_marker_layer[role] != m_layer_index || band_changed) {
                 gcode += ";";
                 gcode += marker_prefix;
-                gcode += "_FAN_START\n";
+                gcode += "_FAN_START";
+                if (band > 0) {
+                    gcode += ' ';
+                    gcode += std::to_string(band);
+                }
+                gcode += '\n';
                 m_is_role_based_fan_on[role] = true;
                 m_role_based_fan_marker_layer[role] = m_layer_index;
+                if (role == erOverhangPerimeter)
+                    m_overhang_fan_marker_band = band;
             }
         } else {
             if (m_is_role_based_fan_on[role]) {
@@ -10468,6 +10509,8 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                 gcode += "_FAN_END\n";
                 m_is_role_based_fan_on[role] = false;
                 m_role_based_fan_marker_layer[role] = -1;
+                if (role == erOverhangPerimeter)
+                    m_overhang_fan_marker_band = 0;
             }
         }
     };
@@ -10560,7 +10603,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         {
             if (m_enable_cooling_markers) {
                 if (enable_overhang_bridge_fan) {
-                    append_role_based_fan_marker(erOverhangPerimeter, "_OVERHANG"sv, path_overhang_fan_active);
+                    append_role_based_fan_marker(erOverhangPerimeter, "_OVERHANG"sv, path_overhang_fan_active, path_overhang_fan_band);
 
                     // ORCA: Add support for separate internal bridge fan speed control
                     append_role_based_fan_marker(erInternalBridgeInfill, "_INTERNAL_BRIDGE"sv, path.role() == erInternalBridgeInfill);
@@ -10713,8 +10756,14 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         Vec3d prev            = this->point_to_gcode_quantized(new_points[0].p);
         bool pre_fan_enabled = false;
         bool cur_fan_enabled = false;
-        if( m_enable_cooling_markers && enable_overhang_bridge_fan)
+        // ORCA: The bands of the overhang fan speed at either end; a segment prints with the shallower one, as it
+        // is cooled only if both ends are.
+        int  pre_fan_band    = 0;
+        int  cur_fan_band    = 0;
+        if( m_enable_cooling_markers && enable_overhang_bridge_fan) {
             pre_fan_enabled = overhang_fan_active(new_points[0].overlap, overhang_fan_threshold, path.role());
+            pre_fan_band    = overhang_fan_band(new_points[0].overlap, path.role(), overhang_fan_by_degree);
+        }
         
         if(path.role() == erInternalBridgeInfill) // ORCA: Add support for separate internal bridge fan speed control
             pre_fan_enabled = true;
@@ -10729,8 +10778,11 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             if (m_enable_cooling_markers) {
                 if (enable_overhang_bridge_fan) {
                     cur_fan_enabled = overhang_fan_active(processed_point.overlap, overhang_fan_threshold, path.role());
-                    append_role_based_fan_marker(erOverhangPerimeter, "_OVERHANG"sv, pre_fan_enabled && cur_fan_enabled);
+                    cur_fan_band    = overhang_fan_band(processed_point.overlap, path.role(), overhang_fan_by_degree);
+                    append_role_based_fan_marker(erOverhangPerimeter, "_OVERHANG"sv, pre_fan_enabled && cur_fan_enabled,
+                                                 std::min(pre_fan_band, cur_fan_band));
                     pre_fan_enabled = cur_fan_enabled;
+                    pre_fan_band    = cur_fan_band;
 
                     // ORCA: Add support for separate internal bridge fan speed control
                     append_role_based_fan_marker(erInternalBridgeInfill, "_INTERNAL_BRIDGE"sv, path.role() == erInternalBridgeInfill);

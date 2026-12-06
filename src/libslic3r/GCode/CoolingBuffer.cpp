@@ -146,6 +146,9 @@ struct CoolingLine
     // -1 = no override). Pre-existing single-value markers parse with aux = -1.
     int     wave_overhang_fan_percent     = -1;
     int     wave_overhang_aux_fan_percent = -1;
+    // ORCA: The overhang band (1-4) whose fan speed ";_OVERHANG_FAN_START <band>" asks for (overhang_fan_by_degree);
+    // 0 for overhang_fan_speed, as a marker without a band asks. Valid only when type & TYPE_OVERHANG_FAN_START.
+    int     overhang_fan_band             = 0;
 };
 
 // Calculate the required per extruder time stretches.
@@ -698,6 +701,13 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
             }
         } else if (boost::starts_with(sline, ";_OVERHANG_FAN_START")) {
             line.type = CoolingLine::TYPE_OVERHANG_FAN_START;
+            const char *p   = sline.c_str() + strlen(";_OVERHANG_FAN_START");
+            const char *end = sline.c_str() + sline.size();
+            while (p != end && (*p == ' ' || *p == '\t'))
+                ++p;
+            int band = 0;
+            if (p != end && std::from_chars(p, end, band).ec == std::errc() && band >= 1 && band <= 4)
+                line.overhang_fan_band = band;
         } else if (boost::starts_with(sline, ";_OVERHANG_FAN_END")) {
             line.type = CoolingLine::TYPE_OVERHANG_FAN_END;
         } else if (boost::starts_with(sline, ";_WAVE_OVERHANG_FAN_START")) {
@@ -1032,6 +1042,12 @@ std::string CoolingBuffer::apply_layer_cooldown(
     const unsigned int part_cooling_fan_min_pwm = static_cast<unsigned int>(std::max(0, m_config.part_cooling_fan_min_pwm.value));
     bool overhang_fan_control= false;
     int  overhang_fan_speed   = 0;
+    // ORCA: Speeds and controls of the overhang fan by band: index 0 is overhang_fan_speed, 1-4 the
+    // overhang_fan_speed_1_4 .. overhang_fan_speed_4_4 bands that overhang_fan_by_degree markers ask for.
+    std::array<int, 5>  overhang_fan_speeds {};
+    std::array<bool, 5> overhang_fan_controls {};
+    // The band of the overhang fan request in effect.
+    int  overhang_fan_active_band = 0;
     bool internal_bridge_fan_control= false; // ORCA: Add support for separate internal bridge fan speed control
     int  internal_bridge_fan_speed   = 0; // ORCA: Add support for separate internal bridge fan speed control
     bool supp_interface_fan_control= false;
@@ -1058,7 +1074,7 @@ std::string CoolingBuffer::apply_layer_cooldown(
         return false;
     }();
     auto change_extruder_set_fan = [ this, layer_id, layer_time, layer_has_overhang, &new_gcode, part_cooling_fan_min_pwm,
-        &overhang_fan_control, &overhang_fan_speed,
+        &overhang_fan_control, &overhang_fan_speed, &overhang_fan_speeds, &overhang_fan_controls,
         &internal_bridge_fan_control, &internal_bridge_fan_speed,
         &supp_interface_fan_control, &supp_interface_fan_speed,
         &ironing_fan_control, &ironing_fan_speed
@@ -1080,6 +1096,9 @@ std::string CoolingBuffer::apply_layer_cooldown(
         // legacy profiles loaded with both set are neutralised at the slicer level.
         int initial_layer_fan_speed = EXTRUDER_CONFIG(initial_layer_fan_speed);
         const bool has_initial_layer_override = initial_layer_fan_speed >= 0 && close_fan_the_first_x_layers <= 0;
+        // ORCA: The overhang fan speeds by band follow overhang_fan_speed through every adjustment below.
+        overhang_fan_speeds = {0, EXTRUDER_CONFIG(overhang_fan_speed_1_4), EXTRUDER_CONFIG(overhang_fan_speed_2_4),
+                               EXTRUDER_CONFIG(overhang_fan_speed_3_4), EXTRUDER_CONFIG(overhang_fan_speed_4_4)};
         supp_interface_fan_speed = EXTRUDER_CONFIG(support_material_interface_fan_speed);
 
         // ORCA: previously a silent override forced `close_fan_the_first_x_layers` from 0 up to 1 whenever a ramp
@@ -1096,6 +1115,8 @@ std::string CoolingBuffer::apply_layer_cooldown(
             fan_speed_new             = initial_layer_fan_speed;
             overhang_fan_speed        = initial_layer_fan_speed;
             overhang_fan_control      = false;
+            overhang_fan_speeds.fill(initial_layer_fan_speed);
+            overhang_fan_controls.fill(false);
             internal_bridge_fan_speed   = initial_layer_fan_speed;
             internal_bridge_fan_control = false;
             supp_interface_fan_speed    = initial_layer_fan_speed;
@@ -1135,17 +1156,23 @@ std::string CoolingBuffer::apply_layer_cooldown(
                     const float t      = float(int(layer_id)) / denom;
                     fan_speed_new      = std::clamp(int(anchor + t * (float(fan_speed_new) - anchor) + 0.5f), 0, 255);
                     overhang_fan_speed = std::clamp(int(anchor + t * (float(overhang_fan_speed) - anchor) + 0.5f), 0, 255);
+                    for (int &speed : overhang_fan_speeds)
+                        speed = std::clamp(int(anchor + t * (float(speed) - anchor) + 0.5f), 0, 255);
                 } else {
                     // Ramp up the fan speed from close_fan_the_first_x_layers to full_fan_speed_layer.
                     float factor = float(int(layer_id + 1) - close_fan_the_first_x_layers) / float(full_fan_speed_layer - close_fan_the_first_x_layers);
                     fan_speed_new    = std::clamp(int(float(fan_speed_new) * factor + 0.5f), 0, 255);
                     overhang_fan_speed = std::clamp(int(float(overhang_fan_speed) * factor + 0.5f), 0, 255);
+                    for (int &speed : overhang_fan_speeds)
+                        speed = std::clamp(int(float(speed) * factor + 0.5f), 0, 255);
                 }
             }
             supp_interface_fan_speed = EXTRUDER_CONFIG(support_material_interface_fan_speed);
             supp_interface_fan_control = supp_interface_fan_speed >= 0;
 
             overhang_fan_control = overhang_fan_speed > fan_speed_new;
+            for (size_t band = 1; band < overhang_fan_speeds.size(); ++band)
+                overhang_fan_controls[band] = overhang_fan_speeds[band] > fan_speed_new;
             
             // ORCA: Add support for separate internal bridge fan speed control
             internal_bridge_fan_speed   = EXTRUDER_CONFIG(internal_bridge_fan_speed);
@@ -1164,6 +1191,8 @@ std::string CoolingBuffer::apply_layer_cooldown(
         } else {
             overhang_fan_control = false;
             overhang_fan_speed   = 0;
+            overhang_fan_speeds.fill(0);
+            overhang_fan_controls.fill(false);
             fan_speed_new      = 0;
             additional_fan_speed_new = 0;
             supp_interface_fan_control = false; 
@@ -1173,6 +1202,8 @@ std::string CoolingBuffer::apply_layer_cooldown(
             ironing_fan_control = false; // ORCA: Add support for ironing fan speed control
             ironing_fan_speed = 0; // ORCA: Add support for ironing fan speed control
         }
+        overhang_fan_speeds[0]   = overhang_fan_speed;
+        overhang_fan_controls[0] = overhang_fan_control;
         // Orca: auxiliary fan boosts, past the first layer and the no-cooling layers. The auxiliary fan is slow to
         // change speed, so both act on whole layers: short layers ramp it up like the part fan, and layers with
         // overhangs or bridges run it at least at the overhang speed.
@@ -1243,12 +1274,22 @@ std::string CoolingBuffer::apply_layer_cooldown(
             }
             new_gcode.append(line_start, line_end - line_start);
         } else if (line->type & CoolingLine::TYPE_OVERHANG_FAN_START) {
-            if (overhang_fan_control && !fan_speed_change_requests[CoolingLine::TYPE_OVERHANG_FAN_START]) {
+            // ORCA: A start marker while the overhang fan runs switches it to the marker's band (overhang_fan_by_degree).
+            // A band whose speed does not exceed the layer's fan speed drops the request, so the fan returns to it.
+            const int  band               = line->overhang_fan_band;
+            const bool overhang_requested = fan_speed_change_requests[CoolingLine::TYPE_OVERHANG_FAN_START];
+            if (overhang_fan_controls[band]) {
+                if (!overhang_requested || band != overhang_fan_active_band) {
+                    need_set_fan = true;
+                    fan_speed_change_requests[CoolingLine::TYPE_OVERHANG_FAN_START] = true;
+                    overhang_fan_active_band = band;
+                }
+            } else if (overhang_requested && band != overhang_fan_active_band) {
                 need_set_fan = true;
-                fan_speed_change_requests[CoolingLine::TYPE_OVERHANG_FAN_START] = true;
-           }
+                fan_speed_change_requests[CoolingLine::TYPE_OVERHANG_FAN_START] = false;
+            }
         } else if (line->type & CoolingLine::TYPE_OVERHANG_FAN_END) {
-            if (overhang_fan_control && fan_speed_change_requests[CoolingLine::TYPE_OVERHANG_FAN_START]) {
+            if (overhang_fan_controls[overhang_fan_active_band] && fan_speed_change_requests[CoolingLine::TYPE_OVERHANG_FAN_START]) {
                 fan_speed_change_requests[CoolingLine::TYPE_OVERHANG_FAN_START] = false;
             }
             need_set_fan = true;
@@ -1432,7 +1473,7 @@ std::string CoolingBuffer::apply_layer_cooldown(
                 // (a wave path is also an overhang path, so the two scopes can overlap).
                 set_fan(wave_overhang_fan_speed);
             } else if (fan_speed_change_requests[CoolingLine::TYPE_OVERHANG_FAN_START]){
-                set_fan(overhang_fan_speed);
+                set_fan(overhang_fan_speeds[overhang_fan_active_band]);
             } else if (fan_speed_change_requests[CoolingLine::TYPE_INTERNAL_BRIDGE_FAN_START]){ // ORCA: Add support for separate internal bridge fan speed control
                 set_fan(internal_bridge_fan_speed);
             }

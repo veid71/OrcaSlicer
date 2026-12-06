@@ -41,6 +41,14 @@ template<int Dim> struct ExtendedPoint
     float curvature;
 };
 
+// ORCA: Overhang band of an overlap (the supported part of a line's width): 1 to 4 for 10-25%, 25-50%, 50-75% and
+// 75-100% of the width unsupported, the ranges of overhang_1_4_speed .. overhang_4_4_speed and of the overhang fan
+// thresholds, and 0 below 10%. Each band includes its upper end, as the overhang fan threshold test does.
+inline int overhang_band(float overlap)
+{
+    return overlap <= 0.25f ? 4 : overlap <= 0.5f ? 3 : overlap <= 0.75f ? 2 : overlap <= 0.9f ? 1 : 0;
+}
+
 // A KNOWN_DISTANCES functor that knows no distances, so every input point is queried.
 struct NoKnownDistances
 {
@@ -60,6 +68,9 @@ std::vector<ExtendedPoint<L::Dim>> estimate_points_properties(const POINTS&     
                                                               // Overlap (1 - distance / flow_width) at or below which the overhang
                                                               // fan switches on; negative when the fan does not depend on overlap.
                                                               float                                   fan_overlap_threshold = -1.0f,
+                                                              // Whether the overhang fan speed past the threshold also changes with
+                                                              // the overhang band (overhang_band()).
+                                                              bool                                    fan_by_band = false,
                                                               // Returns an input point's signed distance if already known, else nullptr.
                                                               const KNOWN_DISTANCES&                  known_distance = KNOWN_DISTANCES{})
 {
@@ -152,20 +163,24 @@ std::vector<ExtendedPoint<L::Dim>> estimate_points_properties(const POINTS&     
     // added to a path can therefore only change the G-code where it prints at a different speed or fan state from the
     // points either side of it, and the passes below add points there and nowhere else.
     const float width_inv = 1.f / flow_width;
-    // Whether an overhang distance turns the overhang fan on. The overlap test check_overhang_fan applies in GCode.cpp.
-    auto fan_on = [fan_overlap_threshold, width_inv](float distance) {
-        return fan_overlap_threshold >= 0.f && 1.f - distance * width_inv <= fan_overlap_threshold;
+    // The overhang fan state of an overhang distance: 0 where the fan is not turned on, otherwise 1, or the overhang band
+    // when the fan speed follows it. The overlap test overhang_fan_active applies in GCode.cpp.
+    auto fan_level = [fan_overlap_threshold, fan_by_band, width_inv](float distance) {
+        const float overlap = 1.f - distance * width_inv;
+        if (fan_overlap_threshold < 0.f || overlap > fan_overlap_threshold)
+            return 0;
+        return fan_by_band ? std::max(1, overhang_band(overlap)) : 1;
     };
     // Whether two overhang distances are interchangeable ie have the same speed (beyond a 1mm/sec threshold that gcode.cpp filters out on) 
     // and the same fan state.
-    auto same_speed_and_fan = [&distance_to_speed, &fan_on](float a, float b) {
-        return std::abs(distance_to_speed(a) - distance_to_speed(b)) <= 1.f && fan_on(a) == fan_on(b);
+    auto same_speed_and_fan = [&distance_to_speed, &fan_level](float a, float b) {
+        return std::abs(distance_to_speed(a) - distance_to_speed(b)) <= 1.f && fan_level(a) == fan_level(b);
     };
     // Whether the first overhang distance prints slower than the second, beyond the 1mm/sec gcode.cpp tolerance, or turns the overhang
-    // fan on where the second does not. Against a supported point (overhang distance 0) it tells whether an end is
-    // affected by the overhang.
-    auto slower_or_cooled = [&distance_to_speed, &fan_on](float a, float b) {
-        return distance_to_speed(a) < distance_to_speed(b) - 1.f || (fan_on(a) && !fan_on(b));
+    // fan on (or to a steeper band) where the second does not. Against a supported point (overhang distance 0) it tells whether an
+    // end is affected by the overhang.
+    auto slower_or_cooled = [&distance_to_speed, &fan_level](float a, float b) {
+        return distance_to_speed(a) < distance_to_speed(b) - 1.f || fan_level(a) > fan_level(b);
     };
 
     // ORCA: Interior sampling
@@ -546,7 +561,9 @@ public:
                                                            bool								   slowdown_for_curled_edges,
                                                            // Overlap at or below which the overhang fan switches on; negative when the fan
                                                            // does not depend on overlap.
-                                                           float                               fan_overlap_threshold = -1.0f)
+                                                           float                               fan_overlap_threshold = -1.0f,
+                                                           // Whether the overhang fan speed also changes with the overhang band.
+                                                           bool                                fan_by_band = false)
     {
         size_t                               speed_sections_count = std::min(overlaps.values.size(), speeds.values.size());
         std::vector<std::pair<float, float>> speed_sections;
@@ -636,7 +653,7 @@ public:
         std::vector<ExtendedPoint<3>> extended_points =
             estimate_points_properties<true, true, true, true, false>(path.polyline.points, prev_boundaries, path.width, -1,
                                                                smallest_distance_with_lower_speed, effective_speed, fan_overlap_threshold,
-                                                               known_distance);
+                                                               fan_by_band, known_distance);
         const auto width_inv = 1.0f / path.width;
         std::vector<ProcessedPoint> processed_points;
         processed_points.reserve(extended_points.size());
