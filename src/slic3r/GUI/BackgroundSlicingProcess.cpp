@@ -996,7 +996,11 @@ void BackgroundSlicingProcess::prepare_upload()
 
     if (m_print == m_fff_print) {
         if (m_upload_job.upload_data.use_3mf) {
-            source_path = m_upload_job.upload_data.source_path;
+            // The bundle sits at a fixed per-plate path that the next send rewrites, while the job queue deletes its source
+            // once the upload ends, so the job gets a copy of its own
+            std::string error_message;
+            if (copy_file(m_upload_job.upload_data.source_path.string(), source_path.string(), error_message) != SUCCESS)
+                throw Slic3r::ExportError(_utf8(L("Copying of the temporary G-code to the output G-code failed.")));
         } else {
             m_print->set_status(95, _utf8(L("Running post-processing scripts")));
             std::string error_message;
