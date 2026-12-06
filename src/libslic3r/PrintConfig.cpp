@@ -6800,7 +6800,7 @@ void PrintConfigDef::init_fff_params()
                      "extrusions in the G-code. Useful for post-process inspection and debugging. "
                      "Comments-only — no effect on the print.");
     def->mode = comAdvanced;
-    def->set_default_value(new ConfigOptionBool(true));
+    def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("wave_overhang_min_length", coFloat);
     def->label = L("Min length");
