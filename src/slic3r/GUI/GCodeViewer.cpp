@@ -4916,8 +4916,9 @@ static void render_cost_by_object(ImGuiWrapper &imgui, float window_padding, dou
         ImGui::TableHeadersRow();
         char   buf[64];
         double objects_cost = 0.;
-        // Instances of one object are numbered only when there are several.
+        // Rows that share a name, instances of one object or different objects alike, are numbered in order.
         std::map<std::string, int> name_count;
+        std::map<std::string, int> name_seen;
         for (const GCodeProcessorResult::ObjectMass &object : object_masses)
             ++name_count[object.name];
         for (size_t i = 0; i < object_masses.size(); ++i) {
@@ -4931,8 +4932,8 @@ static void render_cost_by_object(ImGuiWrapper &imgui, float window_padding, dou
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             std::string name = object.name.empty() ? _u8L("Object") : object.name;
-            if (name_count[object.name] > 1 && object.instance >= 0)
-                name += " #" + std::to_string(object.instance + 1);
+            if (name_count[object.name] > 1)
+                name += " #" + std::to_string(++name_seen[object.name]);
             imgui.text(name);
             ImGui::TableNextColumn();
             ::sprintf(buf, "%.1f g", 0.001 * sum.mass); // mass in mg

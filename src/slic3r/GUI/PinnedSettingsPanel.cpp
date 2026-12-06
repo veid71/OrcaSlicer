@@ -1,6 +1,7 @@
 #include "PinnedSettingsPanel.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <exception>
 #include <memory>
 #include <stdexcept>
@@ -95,19 +96,38 @@ std::string full_value(const std::string &key, int index, Preset::Type type, con
     const ConfigOption    *opt = current_option(key, type);
     if (def == nullptr || opt == nullptr)
         throw std::invalid_argument(_u8L("The selected preset does not have this setting."));
-    std::unique_ptr<ConfigOption> element(def->create_empty_option());
-    if (!element->deserialize(value))
-        throw std::invalid_argument(_u8L("The value is not in the format this setting expects."));
-    if (def->type == coFloat || def->type == coFloats || def->type == coInt || def->type == coInts || def->type == coPercent || def->type == coPercents) {
+    const bool numeric = def->type == coFloat || def->type == coFloats || def->type == coInt || def->type == coInts ||
+                         def->type == coPercent || def->type == coPercents;
+    const bool integer = def->type == coInt || def->type == coInts;
+    // A decimal comma is accepted, as in the settings tabs; without this "1,5" would parse as 1.
+    std::string text = value;
+    if (numeric)
+        std::replace(text.begin(), text.end(), ',', '.');
+    if (numeric) {
+        // The whole value must be one number: the option parsers stop at the first character they do not expect.
+        std::string number_text = text;
+        if ((def->type == coPercent || def->type == coPercents) && !number_text.empty() && number_text.back() == '%')
+            number_text.pop_back();
         double number = 0.;
+        size_t parsed = 0;
         try {
-            number = std::stod(value);
+            number = std::stod(number_text, &parsed);
         } catch (const std::exception &) {
             throw std::invalid_argument(_u8L("The value must be a number."));
         }
+        if (parsed != number_text.size() || !std::isfinite(number))
+            throw std::invalid_argument(_u8L("The value must be a number."));
+        if (integer && number != std::floor(number))
+            throw std::invalid_argument(_u8L("The value must be a whole number."));
         if (number < def->min || number > def->max)
             throw std::invalid_argument(into_u8(format_wxstr(_L("The value must be between %1% and %2%."), def->min, def->max)));
     }
+    std::unique_ptr<ConfigOption> element(def->create_empty_option());
+    if (!element->deserialize(text))
+        throw std::invalid_argument(_u8L("The value is not in the format this setting expects."));
+    // One element of a per-extruder setting takes one value.
+    if (element->is_vector() && static_cast<const ConfigOptionVectorBase *>(element.get())->size() != 1)
+        throw std::invalid_argument(_u8L("Enter a single value."));
     if (!opt->is_vector())
         return element->serialize();
     std::unique_ptr<ConfigOption> whole(opt->clone());
