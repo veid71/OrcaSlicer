@@ -81,3 +81,17 @@ TEST_CASE("Zig-zag waves join thousands of fronts into one path", "[WaveOverhang
     REQUIRE(regions.front().size() == 1);
     CHECK(regions.front().front().polyline.size() > 7000);
 }
+
+TEST_CASE("Wave overhangs with extra shells still cover the overhang", "[WaveOverhangs]")
+{
+    // With extra shells the wave cover is the overhang shrunk inward, while the seeds lie on the overhang's supported
+    // edge outside it. Clipping the seeds against the shrunk cover used to leave none, and so no waves and no shells.
+    const ExPolygon strip(rectangle(-6., 0., 30., 10.));
+    const Polygons  lower{ rectangle(-10., -10., 0., 20.) };
+    const Flow      flow(0.45f, 0.2f, 0.4f);
+    const int       shells = GENERATE(0, 1, 2);
+    const auto      regions = std::get<0>(WaveOverhangs::generate({ strip }, lower, 2, shells, 0.1, 0.7, WaveOverhangPattern::Smart, 0.35, 0.4,
+                                                                    flow, scale_(0.0125), 0, 0.01, true));
+    CAPTURE(shells);
+    CHECK(path_count(regions) > 0);
+}

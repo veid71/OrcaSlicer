@@ -842,7 +842,12 @@ std::tuple<std::vector<ExtrusionPaths>, Polygons> generate(
 
             for (const ExPolygon &split_wave_cover : split_wave_covers) {
                 Polygons wave_cover_polygons = to_polygons(split_wave_cover);
-                Polylines seeds = base_seeds.empty() ? Polylines{} : intersection_pl(base_seeds, wave_cover_polygons);
+                // With shells the seeds lie on the overhang boundary, shell_inner_edge - perimeter_overlap
+                // outside the shrunk wave cover: clip them against the cover grown back by that distance.
+                const Polygons seed_clip = additional_shell_count > 0 ?
+                    expand(wave_cover_polygons, float(std::max<coord_t>(0, shell_inner_edge - perimeter_overlap) + seed_expansion), jtRound, arc_tolerance) :
+                    wave_cover_polygons;
+                Polylines seeds = base_seeds.empty() ? Polylines{} : intersection_pl(base_seeds, seed_clip);
                 if (seeds.empty())
                     continue;
 
