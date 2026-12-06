@@ -1202,7 +1202,9 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             ZHopType(gcodegen.config().z_hop_types.get_at(gcodegen.get_filament_config_index((int)gcodegen.writer().filament()->id()))));
 
         // BBS: should be placed before toolchange parsing
-        std::string toolchange_retract_str = gcodegen.retract(tcr.is_tool_change && !is_nozzle_change, false, auto_lift_type, true);
+        // Orca: the wave overrides belong to the tool that printed the waves; this path does not go through set_extruder().
+        std::string toolchange_retract_str = gcodegen.close_wave_overrides();
+        toolchange_retract_str += gcodegen.retract(tcr.is_tool_change && !is_nozzle_change, false, auto_lift_type, true);
         check_add_eol(toolchange_retract_str);
 
         //BBS: if needed, write the gcode_label_objects_end then priming tower, if the retract, didn't did it.
@@ -3457,6 +3459,11 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     m_last_layer_accumulated_mass = 0.0;
     m_is_role_based_fan_on.fill(false);
     m_role_based_fan_marker_layer.fill(-1);
+    m_wave_fan_marker.clear();
+    m_wave_temp_override = 0;
+    m_wave_temp_restore  = 0;
+    m_wave_layer_accumulated_time = 0.;
+    m_wave_layer_min_time = 0.;
 
     m_fan_mover.reset();
     m_ordering_cache.clear();
@@ -8418,24 +8425,22 @@ LayerResult GCode::process_layer(
         gcode += insert_timelapse_gcode();
     }
 
-    // Orca: min-layer-time dwell for wave-overhang layers. If any wave paths
-    // were emitted on this layer and the accumulated wave-extrusion time is
-    // below the threshold, pad with G4 so the wave bed has time to solidify
-    // before the next layer lands on it.
-    if (m_wave_layer_accumulated_time > 0.) {
-        const double min_layer_time = m_wave_layer_min_time;
-        if (min_layer_time > 0. && m_wave_layer_accumulated_time < min_layer_time) {
-            const double dwell_ms = (min_layer_time - m_wave_layer_accumulated_time) * 1000.;
-            char buf[96];
-            snprintf(buf, sizeof(buf), "G4 P%d ; wave-overhang min_layer_time dwell\n", int(dwell_ms + 0.5));
-            result.gcode = std::move(gcode) + buf;
-        } else {
-            result.gcode = std::move(gcode);
-        }
-        m_wave_layer_accumulated_time = 0.;
-    } else {
-        result.gcode = std::move(gcode);
+    // Orca: the wave overrides end with the layer.
+    gcode += this->close_wave_overrides();
+
+    // Orca: min-layer-time dwell for wave-overhang layers. If the layer, from its first wave path to
+    // its end, would print faster than wave_overhang_min_layer_time, pad with G4 so the wave bed has time
+    // to solidify before the next layer lands on it. Retract and lift first, or the nozzle would ooze
+    // onto the part and keep heating it while it rests there.
+    if (m_wave_layer_accumulated_time > 0. && m_wave_layer_min_time > m_wave_layer_accumulated_time) {
+        const double dwell_ms = (m_wave_layer_min_time - m_wave_layer_accumulated_time) * 1000.;
+        gcode += this->retract(false, false, auto_lift_type, true);
+        char buf[96];
+        snprintf(buf, sizeof(buf), "G4 P%d ; wave-overhang min_layer_time dwell\n", int(dwell_ms + 0.5));
+        gcode += buf;
     }
+    m_wave_layer_accumulated_time = 0.;
+    result.gcode = std::move(gcode);
     m_wave_layer_min_time = 0.;
     result.cooling_buffer_flush = object_layer || raft_layer || last_layer;
     return result;
@@ -9649,6 +9654,30 @@ ExtrusionPaths GCode::belt_cut_at_band_edges(const ExtrusionPath &path, std::vec
     return pieces;
 }
 
+std::string GCode::close_wave_temp_override()
+{
+    std::string gcode;
+    if (m_wave_temp_override > 0 && m_wave_temp_restore > 0) {
+        char buf[64];
+        snprintf(buf, sizeof(buf), "M104 S%d ; wave-overhang temp restore\n", m_wave_temp_restore);
+        gcode = buf;
+    }
+    m_wave_temp_override = 0;
+    m_wave_temp_restore  = 0;
+    return gcode;
+}
+
+std::string GCode::close_wave_overrides()
+{
+    std::string gcode;
+    if (!m_wave_fan_marker.empty()) {
+        gcode += ";_WAVE_OVERHANG_FAN_END\n";
+        m_wave_fan_marker.clear();
+    }
+    gcode += this->close_wave_temp_override();
+    return gcode;
+}
+
 std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &path_description, double speed)
 {
     std::string gcode;
@@ -9684,37 +9713,47 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                                        && m_enable_cooling_markers;
     if (path.wave_overhang)
         m_inside_wave_overhang = true;
-    if (wave_fan_active) {
+    // One fan scope covers a run of consecutive paths with the same override: every wave ring is a
+    // path of its own, and closing the scope after each one would toggle the fans ring by ring. The
+    // scope closes at the next path without this override, a tool change or the layer end.
+    std::string wave_fan_marker;
+    if (wave_fan_active || wave_floor_fan_active) {
         char buf[64];
         snprintf(buf, sizeof(buf), ";_WAVE_OVERHANG_FAN_START %d %d\n",
-                 wave_main_fan, wave_aux_fan);
-        gcode += buf;
-    } else if (wave_floor_fan_active) {
-        char buf[64];
-        snprintf(buf, sizeof(buf), ";_WAVE_OVERHANG_FAN_START %d %d\n",
-                 wave_floor_main_fan, wave_floor_aux_fan);
-        gcode += buf;
+                 wave_fan_active ? wave_main_fan : wave_floor_main_fan,
+                 wave_fan_active ? wave_aux_fan : wave_floor_aux_fan);
+        wave_fan_marker = buf;
+    }
+    if (wave_fan_marker != m_wave_fan_marker) {
+        if (!m_wave_fan_marker.empty())
+            gcode += ";_WAVE_OVERHANG_FAN_END\n";
+        gcode += wave_fan_marker;
+        m_wave_fan_marker = std::move(wave_fan_marker);
     }
 
-    // Orca: wave-overhang nozzle temperature override. M104 (no wait) at region start,
-    // restored at region end. The first wave line prints at mixed temperature; by the
-    // time the region finishes the hotend is settled.
-    const int wave_nozzle_temp = m_config.wave_overhang_nozzle_temp.value;
-    const bool wave_temp_active = path.wave_overhang && wave_nozzle_temp > 0;
-    int restore_nozzle_temp = 0;
-    if (wave_temp_active) {
-        // Restore the ACTIVE filament's temperature, not index 0. In a multi-filament
-        // print a wave path may run on any filament, and restoring nozzle_temperature[0]
-        // would leave the hotend targeting another material's temperature for everything
-        // that follows. Use the same filament-mapped lookup the rest of GCode.cpp uses,
-        // and the initial-layer temperature while we are still on the first layer.
-        restore_nozzle_temp = this->on_first_layer()
-            ? FILAMENT_CONFIG(nozzle_temperature_initial_layer)
-            : FILAMENT_CONFIG(nozzle_temperature);
-        char buf[64];
-        snprintf(buf, sizeof(buf), "M104 S%d ; wave-overhang temp override\n", wave_nozzle_temp);
-        gcode += buf;
-    }
+    // Orca: wave-overhang nozzle temperature override. M104 (no wait) at the first wave path,
+    // restored like the fan scope above, so the hotend gets to settle over a run of wave rings
+    // instead of flipping target on each one.
+    const int wave_nozzle_temp = path.wave_overhang ? m_config.wave_overhang_nozzle_temp.value : 0;
+    if (wave_nozzle_temp > 0) {
+        if (m_wave_temp_override == 0) {
+            // Restore the ACTIVE filament's temperature, not index 0. In a multi-filament
+            // print a wave path may run on any filament, and restoring nozzle_temperature[0]
+            // would leave the hotend targeting another material's temperature for everything
+            // that follows. Use the same filament-mapped lookup the rest of GCode.cpp uses,
+            // and the initial-layer temperature while we are still on the first layer.
+            m_wave_temp_restore = this->on_first_layer()
+                ? FILAMENT_CONFIG(nozzle_temperature_initial_layer)
+                : FILAMENT_CONFIG(nozzle_temperature);
+        }
+        if (wave_nozzle_temp != m_wave_temp_override) {
+            char buf[64];
+            snprintf(buf, sizeof(buf), "M104 S%d ; wave-overhang temp override\n", wave_nozzle_temp);
+            gcode += buf;
+            m_wave_temp_override = wave_nozzle_temp;
+        }
+    } else if (m_wave_temp_override > 0)
+        gcode += this->close_wave_temp_override();
 
     // Orca: bind "description" without copying path_description (see upstream #16108);
     // the bridge suffix is only materialised when the path actually is a bridge.
@@ -10796,14 +10835,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     this->set_last_pos(path.last_point());
 
 
-    // Orca: wave-overhang — close fan-override scope and clear state flag.
-    if (wave_fan_active || wave_floor_fan_active)
-        gcode += ";_WAVE_OVERHANG_FAN_END\n";
-    if (wave_temp_active && restore_nozzle_temp > 0) {
-        char buf[64];
-        snprintf(buf, sizeof(buf), "M104 S%d ; wave-overhang temp restore\n", restore_nozzle_temp);
-        gcode += buf;
-    }
+    // Orca: wave-overhang — clear state flag. The fan and temperature overrides stay open for the next path.
     if (path.wave_overhang)
         m_inside_wave_overhang = false;
 
@@ -10827,20 +10859,25 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     // Orca: min-wave-time dwell. Pad this wave region to at least
     // wave_overhang_min_wave_time seconds by inserting G4 after the extrusion.
     // Also accumulate to the layer total for min-layer-time handling.
-    if (path.wave_overhang) {
-        const double wave_speed = std::max(0.01, m_config.wave_overhang_print_speed.value);
+    // From the layer's first wave path on, every path counts towards its minimum layer time: the
+    // wave layer time runs to the layer end, not just over the waves.
+    if (path.wave_overhang || m_wave_layer_accumulated_time > 0.) {
         const double path_length_mm = unscale<double>(path.length());
-        const double region_time_s  = path_length_mm / wave_speed;
+        // speed is the one the path prints at, wave_overhang_print_speed on a wave path when that is set.
+        const double region_time_s  = path_length_mm / std::max(0.01, speed);
         m_wave_layer_accumulated_time += region_time_s;
-        // m_config is the config of the region printing this path, not of the one printed last on the layer.
-        m_wave_layer_min_time = std::max(m_wave_layer_min_time, m_config.wave_overhang_min_layer_time.value);
+        if (path.wave_overhang) {
+            // m_config is the config of the region printing this path, not of the one printed last on the layer.
+            m_wave_layer_min_time = std::max(m_wave_layer_min_time, m_config.wave_overhang_min_layer_time.value);
 
-        const double min_wave_time = m_config.wave_overhang_min_wave_time.value;
-        if (min_wave_time > 0. && region_time_s < min_wave_time) {
-            const double dwell_ms = (min_wave_time - region_time_s) * 1000.;
-            char buf[64];
-            snprintf(buf, sizeof(buf), "G4 P%d ; wave-overhang min_wave_time dwell\n", int(dwell_ms + 0.5));
-            gcode += buf;
+            const double min_wave_time = m_config.wave_overhang_min_wave_time.value;
+            if (min_wave_time > 0. && region_time_s < min_wave_time) {
+                const double dwell_ms = (min_wave_time - region_time_s) * 1000.;
+                char buf[64];
+                snprintf(buf, sizeof(buf), "G4 P%d ; wave-overhang min_wave_time dwell\n", int(dwell_ms + 0.5));
+                gcode += buf;
+                m_wave_layer_accumulated_time += min_wave_time - region_time_s;
+            }
         }
     }
 
@@ -11546,7 +11583,8 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
             this->placeholder_parser().set("long_retraction_when_ec", m_config.long_retractions_when_ec.get_at(fi));
         }
 
-        std::string gcode;
+        // The wave overrides belong to the tool that printed the waves.
+        std::string gcode = this->close_wave_overrides();
 
         // Same suppression as the long multi-extruder path: at print-start in IMEX
         // parallel modes the user's mode_gcode + machine_start_gcode is responsible
@@ -11601,8 +11639,10 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
     // BBS. Should be placed before retract.
     m_toolchange_count++;
 
+    // The wave overrides belong to the tool that printed the waves.
+    std::string gcode = this->close_wave_overrides();
     // prepend retraction on the current extruder
-    std::string gcode = this->retract(true, false);
+    gcode += this->retract(true, false);
 
     // Always reset the extrusion path, even if the tool change retract is set to zero.
     m_wipe.reset_path();

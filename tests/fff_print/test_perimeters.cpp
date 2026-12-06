@@ -14,6 +14,8 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 
+#include <boost/algorithm/string/predicate.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include "libslic3r/PrintConfig.hpp"
@@ -28,6 +30,7 @@
 #include "libslic3r/Polyline.hpp"
 #include <limits>
 #include <map>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -245,6 +248,82 @@ TEST_CASE("Generating the walls again leaves the wave overhang footprints of a f
     fresh.process();
     REQUIRE(wave_overhang_footprint_area(fresh) > 0.);
     CHECK_THAT(wave_overhang_footprint_area(print), Catch::Matchers::WithinRel(wave_overhang_footprint_area(fresh), 1e-6));
+}
+
+// Each wave ring is a path of its own. The wave nozzle temperature and fan overrides stay on over a run of wave paths
+// with nothing extruded between them, so the hotend gets to settle and the fans do not toggle ring by ring; the
+// minimum layer time dwell rests the nozzle retracted.
+TEST_CASE("Wave overhang overrides stay on across consecutive wave paths", "[Perimeters]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "wall_loops",                        2 },
+        { "detect_overhang_wall",              1 },
+        { "wave_overhangs",                    1 },
+        { "wave_overhangs_instead_of_bridges", 1 },
+        { "wave_overhang_debug_gcode",         1 },
+        { "gcode_flavor",                      "marlin2" },
+        { "nozzle_temperature",                220 },
+        { "wave_overhang_nozzle_temp",         200 },
+        // Only the waves run the part fan at full speed.
+        { "fan_min_speed",                     40 },
+        { "fan_max_speed",                     40 },
+        { "overhang_fan_speed",                40 },
+        { "fan_kickstart",                     0 },
+        { "wave_overhang_fan_speed",           100 },
+        { "wave_overhang_min_layer_time",      300 },
+        { "use_relative_e_distances",          1 },
+        { "retraction_length",                 1 },
+    });
+    const std::string gcode = slice({ slab_on_pillar() }, config);
+
+    // A run is wave paths with nothing extruded between one and the next.
+    int  runs        = 0;
+    int  wave_paths  = 0;
+    int  overrides   = 0;
+    int  restores    = 0;
+    int  full_fan    = 0;
+    int  dwells      = 0;
+    bool in_run      = false;
+    bool inside_wave = false;
+    // The E of the last extruder move, which is negative while the filament is retracted.
+    double last_e    = 0.;
+    std::istringstream lines(gcode);
+    for (std::string line; std::getline(lines, line);) {
+        if (boost::starts_with(line, "; WAVE_OVERHANG_START")) {
+            ++wave_paths;
+            runs       += in_run ? 0 : 1;
+            in_run      = true;
+            inside_wave = true;
+        } else if (boost::starts_with(line, "; WAVE_OVERHANG_END")) {
+            inside_wave = false;
+        } else if (boost::starts_with(line, "M104")) {
+            overrides += line.find("wave-overhang temp override") != std::string::npos ? 1 : 0;
+            restores  += line.find("wave-overhang temp restore") != std::string::npos ? 1 : 0;
+        } else if (boost::starts_with(line, "M106 S255")) {
+            ++full_fan;
+        } else if (boost::starts_with(line, "G4") && line.find("min_layer_time dwell") != std::string::npos) {
+            ++dwells;
+            CHECK(last_e < 0.);
+        } else if (boost::starts_with(line, "G1") || boost::starts_with(line, "G0")) {
+            const std::string code = line.substr(0, line.find(';'));
+            const size_t      e    = code.find(" E");
+            if (e == std::string::npos)
+                continue;
+            last_e = std::atof(code.c_str() + e + 2);
+            const bool moves_xy = code.find(" X") != std::string::npos || code.find(" Y") != std::string::npos;
+            if (last_e > 0. && moves_xy && ! inside_wave)
+                in_run = false;
+        }
+    }
+    // Some wave paths follow one another, or the test proves nothing.
+    REQUIRE(wave_paths > runs);
+    REQUIRE(overrides > 0);
+    CHECK(overrides <= runs);
+    CHECK(restores == overrides);
+    CHECK(full_fan > 0);
+    CHECK(full_fan <= runs);
+    CHECK(dwells > 0);
 }
 
 // The expansion only retypes area as top solid infill, so it can do nothing where there is no top

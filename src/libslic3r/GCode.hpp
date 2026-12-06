@@ -890,9 +890,14 @@ protected:
     // Used by travel_to() so the *leading* travel to a wave-overhang path uses the
     // wave-overhang travel speed override (the flag is set before that travel emits).
     bool                                m_inside_wave_overhang = false;
-    // Orca: accumulated wave-extrusion time on the current layer (seconds).
+    // Orca: estimated extrusion time on the current layer from its first wave path on (seconds).
     // Used by wave_overhang_min_layer_time; reset at each layer change.
     double                              m_wave_layer_accumulated_time = 0.;
+    // Orca: the wave-overhang fan scope left open after the last path (its START marker), empty when closed.
+    std::string                         m_wave_fan_marker;
+    // Orca: the wave-overhang nozzle temperature in effect and the one to restore, 0 when no override is.
+    int                                 m_wave_temp_override = 0;
+    int                                 m_wave_temp_restore  = 0;
     // Orca: the largest wave_overhang_min_layer_time of the regions that printed those waves.
     double                              m_wave_layer_min_time = 0.;
 
@@ -1016,6 +1021,10 @@ protected:
     ExtrusionPaths belt_cut_at_band_edges(const ExtrusionPath &path, std::vector<std::vector<double>> &uncut_line_lengths) const;
     // _extrude() of a path that stays in one band above the belt (see belt_cut_at_band_edges()).
     std::string _extrude_piece(const ExtrusionPath &path, const std::string &path_description, double speed);
+    // Orca: end the wave-overhang fan and nozzle temperature overrides _extrude_piece() leaves open
+    // across consecutive wave paths; at a tool change and at the layer end.
+    std::string close_wave_overrides();
+    std::string close_wave_temp_override();
     // First point of the path in the slicing frame, for the per-point first-layer test.
     Vec3d path_slicing_point(const ExtrusionPath &path) const;
     // Flow in mm³ per mm the path is extruded with, after the flow ratios (the first layer's when `on_first_layer`).
