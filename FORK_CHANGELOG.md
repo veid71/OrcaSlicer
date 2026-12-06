@@ -11,6 +11,26 @@ same as upstream's.
 
 Nothing at the moment.
 
+## 2026-12-06: bug hunt, round 7
+
+Looked at all the fan and temperature features together, at sharing files with Bambu Studio and other slicers, and
+re-checked round 6 and the X-Max 3 start G-code.
+
+- **Multi-material fan fix:** the overhang, internal bridge, support interface and ironing fans stayed "on" through
+  a tool change, so the next tool could send the fan a garbage speed (`M106 S2383706846` for an unset ironing fan) or
+  keep the old tool's speed, and a filament change macro's `M106 S255` was never undone. These fans now end with
+  their tool. (a3974044b)
+- **Auto-save** now only overwrites a file you saved with Save or Save As since opening it. Opening your wife's Bambu
+  Studio project (or a Snapmaker Orca or downloaded one) and changing something no longer rewrites it in place five
+  minutes later; a 3MF doesn't record which of these programs wrote it. Your own projects start auto-saving after the
+  first Ctrl+S. (414858242)
+- **X-Max 3 chamber wait** checks every filament in use (new placeholder `overall_chamber_temp_control`), not just
+  filament slot 1. (b2d02183c)
+- The aux fan overhang carry-over is used only with relative extrusion, where it cannot mistake a wipe for printing.
+  (b2d02183c)
+- Noted for later (FORK_TODO.md): odd-even walls fall back to normal walls in other slicers, and `loop_sequence`'s
+  names are inconsistent.
+
 ## 2026-12-06: X-Max 3 start G-code
 
 The Qidi X-Max 3 profiles (0.2, 0.4, 0.6 and 0.8 nozzle) get their own start G-code; the X-Plus 3 and X-Smart 3,
@@ -18,7 +38,7 @@ which shared it, are unchanged (the X-Smart 3 has no chamber heater). Qidi profi
 
 - The chamber heater starts right after homing (`M141`), so it warms up while the bed heats and is probed, instead of
   only after the bed mesh. The early `M141 S0` is gone.
-- With **"Activate temperature control"** on in the filament's chamber settings, the printer waits for the chamber
+- With **"Activate temperature control"** on in the chamber settings of any filament in use, the printer waits for the chamber
   (`M191`) before heating the nozzle and printing. It is off in Qidi's filament profiles, so turn it on for the ABS,
   ASA or other filaments you want printed in a warm chamber.
 - The start G-code no longer runs the exhaust/chamber fan (P3) at full speed; the filament's exhaust fan settings

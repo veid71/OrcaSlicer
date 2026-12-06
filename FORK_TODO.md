@@ -61,3 +61,10 @@ Changing them changes how every print starts, so check them against the printer'
 | ~~Exhaust fan gets two commands~~ | **Done for the X-Max 3.** |
 | (was) Exhaust fan gets two commands | The start G-code sets `M106 P3 S255`, then Orca sets the filament's exhaust speed (`activate_air_filtration`). For ABS/ASA the exhaust runs full during heating and the purge line. Fix: remove `M106 P3 S255` from the start G-code and let the filament settings drive P3. |
 | Chamber wait runs the side fan | `GCodeWriter::set_chamber_temperature(wait=true)` wraps `M191` in `M106 P2 S255/S0`; on the X-Max 3 P2 is the side part fan. Only reached if a start G-code has no M141/M191 (not the stock one). |
+
+## Compatibility notes (from the bug hunt, round 7)
+
+| Item | Notes |
+|---|---|
+| Odd-even walls in other slicers | The odd-even wall order is stored as a new value of the upstream key `wall_sequence` ("odd-even wall"). Upstream Orca, Bambu Studio and QidiStudio don't know the value and fall back to inner/outer walls (upstream Orca shows a substitution notice). A separate boolean key would let old readers ignore it, but existing presets and projects saved with "odd-even wall" would then need migrating. |
+| `loop_sequence` names | Its serialized names ("inner wall/outer wall", ...) differ from its `enum_values` ("inward/outward", ...); the GUI works by index, but a profile written with the `enum_values` names would not parse. Align them once it is clear which names existing presets use. |
