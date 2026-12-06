@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 #include <iterator>
+#include <optional>
 #include <set>
 
 #include <imgui/imgui.h>
@@ -189,6 +191,7 @@ void SliceHistory::clear()
     m_originals.clear();
     m_comparisons.clear();
     m_gcode_stamps.clear();
+    m_before_restore.reset();
 }
 
 const SliceHistory::Comparison &SliceHistory::compare(const SliceRecord &from, const SliceRecord &to) const
@@ -406,8 +409,19 @@ void ask_and_restore(uint64_t seq, bool reslice)
         if (rec == nullptr)
             return;
         const SliceRecord        copy = *rec;
+        // What the restore replaces, for "Undo restore".
+        std::optional<SliceRecord> before;
+        for (PartPlate *plate : plater->get_partplate_list().get_plate_list())
+            if (plate->id().id == copy.plate) {
+                before.emplace();
+                before->plate    = copy.plate;
+                before->when     = std::time(nullptr);
+                before->settings = capture_settings(*wxGetApp().preset_bundle, plate->get_objects_on_this_plate(), *plate->config());
+            }
         std::vector<std::string> problems;
         const bool               ok = restore_slice_settings(copy, problems);
+        if (ok && before)
+            plater->slice_history().set_before_restore(std::move(*before));
         if (!problems.empty()) {
             std::string text;
             for (const std::string &p : problems)
@@ -415,6 +429,36 @@ void ask_and_restore(uint64_t seq, bool reslice)
             MessageDialog(wxGetApp().mainframe, from_u8(text), _L("Restore slice settings"), wxOK | wxICON_WARNING).ShowModal();
         }
         if (ok && reslice)
+            plater->reslice();
+    });
+}
+
+// Puts back the settings the last restore of `plate` replaced.
+void ask_and_undo_restore(size_t plate)
+{
+    wxGetApp().CallAfter([plate]() {
+        Plater *plater = wxGetApp().plater();
+        if (plater == nullptr || plater->slice_history().before_restore(plate) == nullptr)
+            return;
+        MessageDialog dlg(wxGetApp().mainframe,
+                          _L("Put back the settings you had before the last restore?\n\nChanges made since the restore will be overwritten. The model itself is not changed."),
+                          _L("Undo restore"), wxYES_NO | wxICON_QUESTION);
+        if (dlg.ShowModal() != wxID_YES)
+            return;
+        const SliceRecord *before = plater->slice_history().before_restore(plate);
+        if (before == nullptr)
+            return;
+        const SliceRecord copy = *before;
+        plater->slice_history().clear_before_restore();
+        std::vector<std::string> problems;
+        const bool               ok = restore_slice_settings(copy, problems);
+        if (!problems.empty()) {
+            std::string text;
+            for (const std::string &p : problems)
+                text += p + "\n";
+            MessageDialog(wxGetApp().mainframe, from_u8(text), _L("Undo restore"), wxOK | wxICON_WARNING).ShowModal();
+        }
+        if (ok)
             plater->reslice();
     });
 }
@@ -487,6 +531,12 @@ void render_slice_history_legend(ImGuiWrapper &imgui, float window_padding)
         }
         if (imgui.button(_L("Make this the original"), _L("Compare later slices with this one instead.")))
             history.set_original(plate, cur->seq);
+    }
+    if (history.before_restore(plate) != nullptr) {
+        ImGui::Dummy({window_padding, window_padding});
+        ImGui::SameLine();
+        if (imgui.button(_L("Undo restore"), _L("Put back the settings you had before the last restore, then slice again.")))
+            ask_and_undo_restore(plate);
     }
 
     // Every slice of this plate, newest first.

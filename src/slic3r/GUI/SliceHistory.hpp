@@ -5,6 +5,7 @@
 #include <ctime>
 #include <deque>
 #include <map>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -108,6 +109,12 @@ public:
     };
     const Comparison &compare(const SliceRecord &from, const SliceRecord &to) const;
 
+    // The settings the last restore replaced, so the restore can be undone as a whole: the undo stack holds the
+    // object and plate settings but not the presets. Its plate is the plate the restore was for.
+    void               set_before_restore(SliceRecord before) { m_before_restore = std::move(before); }
+    const SliceRecord *before_restore(size_t plate) const { return m_before_restore && m_before_restore->plate == plate ? &*m_before_restore : nullptr; }
+    void               clear_before_restore() { m_before_restore.reset(); }
+
 private:
     void trim();
 
@@ -118,6 +125,7 @@ private:
     // By plate, the gcode_stamp of the last run reported, recorded or not.
     std::map<size_t, size_t>   m_gcode_stamps;
     uint64_t                m_next_seq{1};
+    std::optional<SliceRecord> m_before_restore;
 };
 
 // Puts the settings of a recorded slice back into the presets, the sidebar and the objects.
