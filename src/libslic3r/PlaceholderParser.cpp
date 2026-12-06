@@ -1395,6 +1395,9 @@ namespace client
             int count = expr_count.i();
             if (count < 0)
                 expr_count.throw_exception(L("Negative number of elements specified."));
+            // A template from a downloaded profile or project must not be able to exhaust the memory.
+            if (count > 1000000)
+                expr_count.throw_exception(L("Too many elements specified, the limit is 1000000."));
             return size_t(count);
         };
 
