@@ -1774,10 +1774,16 @@ ModelVolumeType type_from_string(const std::string &s)
     {
         // appends the vertex coordinates
         // missing values are set equal to ZERO
-        m_curr_object.geometry.vertices.emplace_back(
-            m_unit_factor * get_attribute_value_float(attributes, num_attributes, X_ATTR),
-            m_unit_factor * get_attribute_value_float(attributes, num_attributes, Y_ATTR),
-            m_unit_factor * get_attribute_value_float(attributes, num_attributes, Z_ATTR));
+        const Vec3f v(m_unit_factor * get_attribute_value_float(attributes, num_attributes, X_ATTR),
+                      m_unit_factor * get_attribute_value_float(attributes, num_attributes, Y_ATTR),
+                      m_unit_factor * get_attribute_value_float(attributes, num_attributes, Z_ATTR));
+        // Orca: as in the BBS importer, a coordinate that is not finite or beyond 1e9 mm would overflow the
+        // scaled integer coordinates slicing uses, so the file is refused.
+        if (! v.allFinite() || v.cwiseAbs().maxCoeff() > 1e9f) {
+            _stop_xml_parser("Invalid vertex coordinate: not a finite number or out of range");
+            return true;   // the parser is stopped
+        }
+        m_curr_object.geometry.vertices.emplace_back(v);
         return true;
     }
 
