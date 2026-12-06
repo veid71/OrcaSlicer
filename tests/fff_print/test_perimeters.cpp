@@ -272,6 +272,8 @@ TEST_CASE("Wave overhang overrides stay on across consecutive wave paths", "[Per
         { "fan_kickstart",                     0 },
         { "wave_overhang_fan_speed",           100 },
         { "wave_overhang_min_layer_time",      300 },
+        // At the default 2 mm/s the waves alone take longer than the minimum layer time, which needs no dwell.
+        { "wave_overhang_print_speed",         50 },
         { "use_relative_e_distances",          1 },
         { "retraction_length",                 1 },
     });
