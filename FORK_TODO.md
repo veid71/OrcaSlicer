@@ -56,6 +56,8 @@ Changing them changes how every print starts, so check them against the printer'
 
 | Item | Notes |
 |---|---|
-| The chamber heater is never waited for | The start G-code sends `M141 S0` early and `M141 S{overall_chamber_temperature}` after the bed mesh, with no `M191`. Because the start G-code already contains M141, Orca does not add its own `M191` wait, so ABS/ASA starts in a cold chamber. Possible fix: drop `M141 S0` and set the chamber right after `PRINT_START` with `{if activate_chamber_temp_control[0]}M191{else}M141{endif} S{overall_chamber_temperature}`. |
-| Exhaust fan gets two commands | The start G-code sets `M106 P3 S255`, then Orca sets the filament's exhaust speed (`activate_air_filtration`). For ABS/ASA the exhaust runs full during heating and the purge line. Fix: remove `M106 P3 S255` from the start G-code and let the filament settings drive P3. |
+| ~~The chamber heater is never waited for~~ | **Done for the X-Max 3** (its own start G-code; the X-Plus 3 and X-Smart 3 keep the shared one). |
+| (was) The chamber heater is never waited for | The start G-code sends `M141 S0` early and `M141 S{overall_chamber_temperature}` after the bed mesh, with no `M191`. Because the start G-code already contains M141, Orca does not add its own `M191` wait, so ABS/ASA starts in a cold chamber. Possible fix: drop `M141 S0` and set the chamber right after `PRINT_START` with `{if activate_chamber_temp_control[0]}M191{else}M141{endif} S{overall_chamber_temperature}`. |
+| ~~Exhaust fan gets two commands~~ | **Done for the X-Max 3.** |
+| (was) Exhaust fan gets two commands | The start G-code sets `M106 P3 S255`, then Orca sets the filament's exhaust speed (`activate_air_filtration`). For ABS/ASA the exhaust runs full during heating and the purge line. Fix: remove `M106 P3 S255` from the start G-code and let the filament settings drive P3. |
 | Chamber wait runs the side fan | `GCodeWriter::set_chamber_temperature(wait=true)` wraps `M191` in `M106 P2 S255/S0`; on the X-Max 3 P2 is the side part fan. Only reached if a start G-code has no M141/M191 (not the stock one). |

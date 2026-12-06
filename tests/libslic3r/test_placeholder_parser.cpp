@@ -516,3 +516,20 @@ SCENARIO("Placeholder parser unindexed vector access with filament_map", "[Place
         CHECK(idex_parser.process("{nozzle_diameter}", 1) == "0.6");
     }
 }
+
+TEST_CASE("The Qidi X-Max 3 start G-code waits for the chamber only with chamber temperature control on", "[PlaceholderParser]")
+{
+    // The line the X-Max 3 start G-code uses after probing the bed; it starts the chamber heater earlier with M141.
+    const std::string line = "{if activate_chamber_temp_control[0] && overall_chamber_temperature > 0}M191 S{overall_chamber_temperature}\n{endif}M109";
+    const auto render = [&line](bool control, int chamber) {
+        DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+        config.set_key_value("activate_chamber_temp_control", new ConfigOptionBools{control});
+        PlaceholderParser parser;
+        parser.apply_config(config);
+        parser.set("overall_chamber_temperature", chamber);
+        return parser.process(line, 0, nullptr, nullptr, nullptr);
+    };
+    CHECK(render(true, 60) == "M191 S60\nM109");
+    CHECK(render(false, 60) == "M109");
+    CHECK(render(true, 0) == "M109");
+}

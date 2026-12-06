@@ -11,6 +11,19 @@ same as upstream's.
 
 Nothing at the moment.
 
+## 2026-12-06: X-Max 3 start G-code
+
+The Qidi X-Max 3 profiles (0.2, 0.4, 0.6 and 0.8 nozzle) get their own start G-code; the X-Plus 3 and X-Smart 3,
+which shared it, are unchanged (the X-Smart 3 has no chamber heater). Qidi profile version 02.04.00.24. (COMMIT)
+
+- The chamber heater starts right after homing (`M141`), so it warms up while the bed heats and is probed, instead of
+  only after the bed mesh. The early `M141 S0` is gone.
+- With **"Activate temperature control"** on in the filament's chamber settings, the printer waits for the chamber
+  (`M191`) before heating the nozzle and printing. It is off in Qidi's filament profiles, so turn it on for the ABS,
+  ASA or other filaments you want printed in a warm chamber.
+- The start G-code no longer runs the exhaust/chamber fan (P3) at full speed; the filament's exhaust fan settings
+  ("Activate air filtration") decide it, so ABS/ASA no longer has the fan blowing out the heat during warm-up.
+
 ## 2026-12-06: bug hunt, round 6
 
 Re-checked the round 5 fixes, audited the Qidi X-Max 3 profiles and Klipper G-code, and reviewed the older fork
