@@ -3746,9 +3746,18 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
             // printer.cfg's applies, which Orca cannot see. Other firmware get machine_max_jerk_x.
             const auto front = [](const auto &opt) { return opt.values.empty() ? 0. : opt.values.front(); };
             const PrintConfig &config = print.config();
-            if (config.gcode_flavor.value == gcfKlipper)
+            if (config.gcode_flavor.value == gcfKlipper) {
+                // With default_jerk set, each feature's own jerk, where set, is sent as the square corner velocity:
+                // plan with the lowest of them, the corners that hold the least speed.
+                double jerk = front(m_config.default_jerk);
+                if (jerk > 0.)
+                    for (const ConfigOptionFloatsNullable *feature : {&m_config.outer_wall_jerk, &m_config.inner_wall_jerk, &m_config.infill_jerk,
+                                                                      &m_config.top_surface_jerk, &m_config.initial_layer_jerk})
+                        if (const double v = front(*feature); v > 0.)
+                            jerk = std::min(jerk, v);
                 avoider.square_corner_velocity = MotorResonanceAvoider::klipper_square_corner_velocity(
-                    front(m_config.default_jerk), front(config.machine_max_jerk_x), front(config.machine_max_jerk_y));
+                    jerk, front(config.machine_max_jerk_x), front(config.machine_max_jerk_y));
+            }
             else
                 avoider.square_corner_velocity = front(config.machine_max_jerk_x) > 0. ? front(config.machine_max_jerk_x) : 5.;
             // The longest minimum layer time of the filaments that slow down to keep it.
