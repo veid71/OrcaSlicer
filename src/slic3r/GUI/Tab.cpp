@@ -4981,6 +4981,12 @@ void TabFilament::build()
         line.append_option(optgroup->get_option("nozzle_temperature_initial_layer", 0));
         line.append_option(optgroup->get_option("nozzle_temperature", 0));
         optgroup->append_line(line);
+        // Orca: lower nozzle temperature for bridges and for short layers
+        optgroup->append_single_option_line("bridge_temperature_drop_enable");
+        optgroup->append_single_option_line("bridge_temperature_drop");
+        optgroup->append_single_option_line("short_layer_temperature_drop_enable");
+        optgroup->append_single_option_line("short_layer_temperature_drop");
+        optgroup->append_single_option_line("short_layer_temperature_time");
 
         optgroup = page->new_optgroup(L("Bed temperature"), L"param_bed_temp");
         line = { L("Cool Plate (SuperTack)"),
@@ -5415,6 +5421,13 @@ void TabFilament::toggle_options()
         bool is_pellet_printer = printer_cfg.opt_bool("pellet_modded_printer");
         toggle_line("pellet_flow_coefficient", is_pellet_printer, -1, _L("Enable the pellet printer option in the printer profile to use this setting."));
         toggle_line("filament_diameter", !is_pellet_printer, -1, _L("Filament diameter is unavailable for pellet printers."));
+
+        // Orca: lower nozzle temperature for bridges and for short layers
+        toggle_option("bridge_temperature_drop", m_config->opt_bool("bridge_temperature_drop_enable", 0), -1,
+            _L("Enable lowering the temperature for bridges to use this setting."));
+        const bool short_layer_temp_drop = m_config->opt_bool("short_layer_temperature_drop_enable", 0);
+        for (auto el : {"short_layer_temperature_drop", "short_layer_temperature_time"})
+            toggle_option(el, short_layer_temp_drop, -1, _L("Enable lowering the temperature for short layers to use this setting."));
 
         toggle_line("activate_chamber_temp_control", printer_cfg.opt_bool("support_chamber_temp_control"), -1,
             _L("The selected printer does not support chamber temperature control."));

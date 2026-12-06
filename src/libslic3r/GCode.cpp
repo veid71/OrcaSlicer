@@ -3463,6 +3463,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     m_wave_fan_marker.clear();
     m_wave_temp_override = 0;
     m_wave_temp_restore  = 0;
+    m_bridge_temp_drop_open = false;
     m_wave_layer_accumulated_time = 0.;
     m_wave_layer_min_time = 0.;
 
@@ -9737,7 +9738,17 @@ std::string GCode::close_wave_overrides()
         m_wave_fan_marker.clear();
     }
     gcode += this->close_wave_temp_override();
+    // Orca: the bridge temperature drop ends at the same places: a tool change and the layer end.
+    gcode += this->close_bridge_temp_drop();
     return gcode;
+}
+
+std::string GCode::close_bridge_temp_drop()
+{
+    if (!m_bridge_temp_drop_open)
+        return {};
+    m_bridge_temp_drop_open = false;
+    return ";_BRIDGE_TEMP_DROP_END\n";
 }
 
 std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &path_description, double speed)
@@ -9816,6 +9827,18 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         }
     } else if (m_wave_temp_override > 0)
         gcode += this->close_wave_temp_override();
+
+    // Orca: bridge temperature drop. One scope covers a run of consecutive bridges, like the wave scopes above;
+    // CoolingBuffer turns the markers into M104, as it also knows whether the layer prints at a short layer drop.
+    // Wave paths are left to the wave override, and overhang walls are not bridges here.
+    const bool bridge_temp_drop = m_enable_cooling_markers && !path.wave_overhang &&
+                                  (path.role() == erBridgeInfill || path.role() == erInternalBridgeInfill) &&
+                                  m_config.bridge_temperature_drop_enable.get_at(m_writer.filament()->id()) && !this->on_first_layer();
+    if (bridge_temp_drop && !m_bridge_temp_drop_open) {
+        gcode += ";_BRIDGE_TEMP_DROP_START\n";
+        m_bridge_temp_drop_open = true;
+    } else if (!bridge_temp_drop)
+        gcode += this->close_bridge_temp_drop();
 
     // Orca: bind "description" without copying path_description (see upstream #16108);
     // the bridge suffix is only materialised when the path actually is a bridge.

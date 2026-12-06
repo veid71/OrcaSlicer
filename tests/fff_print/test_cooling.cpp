@@ -645,3 +645,239 @@ TEST_CASE("Steeper overhangs get the fan speed of a steeper band", "[Cooling]")
         CHECK(band_mean_z[i].second < band_mean_z[i - 1].second);
     }
 }
+
+// The nozzle temperature in effect at each extruding move, with the move's role and height.
+struct NozzleTemperatureAtMove
+{
+    double      z;
+    std::string role;
+    int         temperature;
+};
+
+static std::vector<NozzleTemperatureAtMove> nozzle_temperatures_at_moves(const std::string &gcode)
+{
+    std::vector<NozzleTemperatureAtMove> moves;
+    std::string role;
+    int         temperature = 0;
+    GCodeReader reader;
+    reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        float value;
+        if (line.raw().rfind(";TYPE:", 0) == 0)
+            role = line.raw().substr(6);
+        else if ((line.cmd_is("M104") || line.cmd_is("M109")) && line.has_value('S', value))
+            temperature = int(value);
+        else if (line.extruding(self) && line.dist_XY(self) > 0)
+            moves.push_back({ self.z(), role, temperature });
+    });
+    return moves;
+}
+
+static bool is_bridge_role(const std::string &role) { return role == "Bridge" || role == "Internal Bridge"; }
+
+static size_t count_lines_starting_with(const std::string &gcode, const std::string &prefix)
+{
+    size_t count = 0;
+    std::istringstream input(gcode);
+    for (std::string line; std::getline(input, line);)
+        if (line.rfind(prefix, 0) == 0)
+            ++count;
+    return count;
+}
+
+// Temperatures shared by the drop tests: 225 on the first layer, 220 after it, and a recommended range from 190.
+static DynamicPrintConfig temperature_drop_config()
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height",               0.2 },
+        { "initial_layer_print_height", 0.2 },
+    });
+    config.set_key_value("nozzle_temperature", new ConfigOptionInts{220});
+    config.set_key_value("nozzle_temperature_initial_layer", new ConfigOptionInts{225});
+    config.set_key_value("nozzle_temperature_range_low", new ConfigOptionInts{190});
+    return config;
+}
+
+// TestMesh::bridge is a deck spanning 40 mm between two pillars. With a 10 degree bridge drop the bridges print at
+// 210 and everything else after the first layer at 220: the drop is set once at the start of each run of bridges
+// and restored at the first extrusion that is not a bridge.
+TEST_CASE("Bridges print at the lowered nozzle temperature", "[Cooling][TemperatureDrop]")
+{
+    DynamicPrintConfig config = temperature_drop_config();
+    config.set_key_value("bridge_temperature_drop_enable", new ConfigOptionBools{true});
+    config.set_key_value("bridge_temperature_drop", new ConfigOptionInts{10});
+    const std::string gcode = slice({ TestMesh::bridge }, config);
+    CHECK(gcode.find(";_BRIDGE_TEMP_DROP") == std::string::npos);
+
+    const std::vector<NozzleTemperatureAtMove> moves = nozzle_temperatures_at_moves(gcode);
+    size_t bridge_moves = 0;
+    size_t runs         = 0;
+    for (size_t i = 0; i < moves.size(); ++i) {
+        const NozzleTemperatureAtMove &move = moves[i];
+        CAPTURE(move.z, move.role);
+        if (move.z < 0.2 + EPSILON) {
+            CHECK(move.temperature != 210);
+            continue;
+        }
+        if (is_bridge_role(move.role)) {
+            ++bridge_moves;
+            CHECK(move.temperature == 210);
+            if (i == 0 || !is_bridge_role(moves[i - 1].role) || std::abs(moves[i - 1].z - move.z) > EPSILON)
+                ++runs;
+        } else
+            CHECK(move.temperature == 220);
+    }
+    REQUIRE(bridge_moves > 0);
+    CHECK(count_lines_starting_with(gcode, "M104 S210") == runs);
+}
+
+// The G-code without the lines of the config block that list the drop settings, and optionally without the M104 lines.
+static std::string without_drop_settings(const std::string &gcode, bool drop_m104)
+{
+    std::string out;
+    std::istringstream input(gcode);
+    for (std::string line; std::getline(input, line);)
+        if (line.find("_temperature_drop") == std::string::npos && line.find("short_layer_temperature_time") == std::string::npos &&
+            !(drop_m104 && line.rfind("M104", 0) == 0))
+            (out += line) += '\n';
+    return out;
+}
+
+// The drop only adds M104 lines: the G-code is otherwise the same as with the drop off.
+TEST_CASE("Bridge temperature drop changes nothing but the nozzle temperature", "[Cooling][TemperatureDrop]")
+{
+    DynamicPrintConfig config = temperature_drop_config();
+    const std::string off = slice({ TestMesh::bridge }, config);
+    config.set_key_value("bridge_temperature_drop_enable", new ConfigOptionBools{true});
+    const std::string on = slice({ TestMesh::bridge }, config);
+    REQUIRE(on != off);
+    CHECK(without_drop_settings(on, true) == without_drop_settings(off, true));
+}
+
+// With both toggles off, the drop amounts and the short layer threshold do not change a byte of the G-code outside
+// the config block lines that list them, and none of the lowered temperatures appears.
+TEST_CASE("Temperature drops switched off leave the G-code unchanged", "[Cooling][TemperatureDrop]")
+{
+    DynamicPrintConfig config = temperature_drop_config();
+    const std::string defaults = slice({ TestMesh::bridge }, config);
+    config.set_key_value("bridge_temperature_drop", new ConfigOptionInts{30});
+    config.set_key_value("short_layer_temperature_drop", new ConfigOptionInts{30});
+    config.set_key_value("short_layer_temperature_time", new ConfigOptionFloats{1000.});
+    const std::string changed = slice({ TestMesh::bridge }, config);
+    CHECK(without_drop_settings(changed, false) == without_drop_settings(defaults, false));
+    CHECK(changed.find("M104 S190") == std::string::npos);
+    CHECK(changed.find("M104 S210") == std::string::npos);
+}
+
+// A 3x3 mm pillar up to z = 5, a 40x40x1 mm plate on it, and another pillar up to z = 8. The pillar layers take a
+// few seconds, the plate layers over a minute at 40 mm/s, so with a 15 s threshold the pillar layers past the first
+// print at 210 and the plate layers at 220. The temperature changes when the state does, not on every layer.
+TEST_CASE("Short layers print at the lowered nozzle temperature", "[Cooling][TemperatureDrop]")
+{
+    DynamicPrintConfig config = temperature_drop_config();
+    config.set_deserialize_strict({
+        { "internal_solid_infill_speed", 40 },
+        { "sparse_infill_speed",         40 },
+        { "top_surface_speed",           40 },
+        { "bridge_speed",                40 },
+    });
+    config.set_key_value("slow_down_layer_time", new ConfigOptionFloats{4.});
+    config.set_key_value("short_layer_temperature_drop_enable", new ConfigOptionBools{true});
+    config.set_key_value("short_layer_temperature_drop", new ConfigOptionInts{10});
+    config.set_key_value("short_layer_temperature_time", new ConfigOptionFloats{15.});
+
+    TriangleMesh mesh = make_cube(3., 3., 5.);
+    mesh.translate(18.5f, 18.5f, 0.f);
+    TriangleMesh plate = make_cube(40., 40., 1.);
+    plate.translate(0.f, 0.f, 5.f);
+    mesh.merge(plate);
+    TriangleMesh top = make_cube(3., 3., 2.);
+    top.translate(18.5f, 18.5f, 6.f);
+    mesh.merge(top);
+    const std::string gcode = slice({ mesh }, config);
+
+    size_t pillar_moves = 0, plate_moves = 0, top_moves = 0;
+    for (const NozzleTemperatureAtMove &move : nozzle_temperatures_at_moves(gcode)) {
+        CAPTURE(move.z, move.role);
+        if (move.z < 0.2 + EPSILON)
+            CHECK(move.temperature != 210);
+        else if (move.z < 5. + EPSILON) {
+            ++pillar_moves;
+            CHECK(move.temperature == 210);
+        } else if (move.z < 6. + EPSILON) {
+            ++plate_moves;
+            CHECK(move.temperature == 220);
+        } else {
+            ++top_moves;
+            CHECK(move.temperature == 210);
+        }
+    }
+    REQUIRE(pillar_moves > 0);
+    REQUIRE(plate_moves > 0);
+    REQUIRE(top_moves > 0);
+    // Lowered at the second layer, again after its switch from the first-layer temperature, and on the top pillar.
+    CHECK(count_lines_starting_with(gcode, "M104 S210") <= 3);
+}
+
+// On a short layer that also prints a bridge, the larger of the two drops applies, never their sum.
+TEST_CASE("Bridge and short layer drops take the larger drop", "[Cooling][TemperatureDrop]")
+{
+    DynamicPrintConfig config = temperature_drop_config();
+    config.set_key_value("bridge_temperature_drop_enable", new ConfigOptionBools{true});
+    config.set_key_value("bridge_temperature_drop", new ConfigOptionInts{10});
+    config.set_key_value("short_layer_temperature_drop_enable", new ConfigOptionBools{true});
+    config.set_key_value("short_layer_temperature_drop", new ConfigOptionInts{5});
+    config.set_key_value("short_layer_temperature_time", new ConfigOptionFloats{1000.});
+    const std::string gcode = slice({ TestMesh::bridge }, config);
+    CHECK(gcode.find("M104 S205") == std::string::npos);
+    size_t bridge_moves = 0;
+    for (const NozzleTemperatureAtMove &move : nozzle_temperatures_at_moves(gcode)) {
+        CAPTURE(move.z, move.role);
+        if (move.z < 0.2 + EPSILON)
+            CHECK(move.temperature != 215);
+        else if (is_bridge_role(move.role)) {
+            ++bridge_moves;
+            CHECK(move.temperature == 210);
+        } else
+            CHECK(move.temperature == 215);
+    }
+    REQUIRE(bridge_moves > 0);
+}
+
+// While the wave overhang override holds the nozzle temperature, the drops emit nothing; its restore sets the normal
+// temperature, after which the drop in effect is set again. A short layer drops 10 degrees (210) and a bridge 20 (200).
+TEST_CASE("Wave overhang temperature override wins over the temperature drops", "[Cooling][TemperatureDrop]")
+{
+    DynamicPrintConfig config = temperature_drop_config();
+    config.set_key_value("bridge_temperature_drop_enable", new ConfigOptionBools{true});
+    config.set_key_value("bridge_temperature_drop", new ConfigOptionInts{20});
+    config.set_key_value("short_layer_temperature_drop_enable", new ConfigOptionBools{true});
+    config.set_key_value("short_layer_temperature_drop", new ConfigOptionInts{10});
+    config.set_key_value("short_layer_temperature_time", new ConfigOptionFloats{1000.});
+    PrintConfig print_config;
+    print_config.apply(config, true);
+    GCode gcodegen;
+    gcodegen.apply_print_config(print_config);
+    gcodegen.writer().set_extruders({ 0 });
+    CoolingBuffer buffer(gcodegen);
+    std::string layer = "G1 X0 Y0 F6000\n"
+                        "G1 X20 Y0 E1 F1800\n"
+                        "M104 S180 ; wave-overhang temp override\n"
+                        ";_BRIDGE_TEMP_DROP_START\n"
+                        "G1 X20 Y20 E1 F1800\n"
+                        ";_BRIDGE_TEMP_DROP_END\n"
+                        "M104 S220 ; wave-overhang temp restore\n"
+                        "G1 X0 Y20 E1 F1800\n"
+                        ";_BRIDGE_TEMP_DROP_START\n"
+                        "G1 X0 Y0 E1 F1800\n"
+                        ";_BRIDGE_TEMP_DROP_END\n"
+                        "G1 X20 Y0 E1 F1800\n";
+    const std::string gcode = buffer.process_layer(std::move(layer), 3, true);
+    std::vector<int> temperatures;
+    std::istringstream input(gcode);
+    for (std::string line; std::getline(input, line);)
+        if (line.rfind("M104 S", 0) == 0)
+            temperatures.push_back(std::atoi(line.c_str() + 6));
+    CHECK(temperatures == std::vector<int>{ 210, 180, 220, 210, 200, 210 });
+    CHECK(gcode.find(";_BRIDGE_TEMP_DROP") == std::string::npos);
+}

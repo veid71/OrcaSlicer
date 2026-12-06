@@ -55,6 +55,8 @@ CoolingBuffer::CoolingBuffer(GCode &gcodegen) : m_config(gcodegen.config()), m_g
     for (const Extruder &ex : extruders) {
         m_num_extruders = std::max(ex.id() + 1, m_num_extruders);
         m_extruder_ids.emplace_back(ex.id());
+        m_temp_drop_enabled |= m_config.bridge_temperature_drop_enable.get_at(ex.id()) ||
+                               m_config.short_layer_temperature_drop_enable.get_at(ex.id());
     }
 
 }
@@ -71,6 +73,9 @@ void CoolingBuffer::reset(const Vec3d &position)
     m_fan_speed = -1;
     m_additional_fan_speed = -1;
     m_current_fan_speed = -1;
+    // Orca: the next object of a sequential print starts at its first-layer temperatures, which GCode has set.
+    m_short_layer_temp_drop = false;
+    m_temp_drop_extruder    = -1;
 }
 
 struct CoolingLine
@@ -109,6 +114,13 @@ struct CoolingLine
         // region-config access. Parsed in parse_lines_and_collect_stats().
         TYPE_WAVE_OVERHANG_FAN_START   = 1 << 23,
         TYPE_WAVE_OVERHANG_FAN_END     = 1 << 24,
+        // Orca: nozzle temperature drop for bridges, the M104 lines of the wave-overhang temperature override, and any
+        // other line that sets the nozzle temperature. The high bits keep them clear of new fan markers.
+        TYPE_NOZZLE_TEMP               = 1 << 26,
+        TYPE_BRIDGE_TEMP_DROP_START    = 1 << 27,
+        TYPE_BRIDGE_TEMP_DROP_END      = 1 << 28,
+        TYPE_WAVE_TEMP_OVERRIDE        = 1 << 29,
+        TYPE_WAVE_TEMP_RESTORE         = 1 << 30,
     };
 
     CoolingLine(unsigned int type, size_t  line_start, size_t  line_end) :
@@ -764,6 +776,17 @@ std::vector<PerExtruderAdjustments> CoolingBuffer::parse_layer_gcode(const std::
                 (pos_P > 0) ? atof_decimal_point(sline.c_str() + pos_P + 1) * 0.001 : 0.);
         } else if (boost::starts_with(sline, ";_FORCE_RESUME_FAN_SPEED")) {
             line.type = CoolingLine::TYPE_FORCE_RESUME_FAN;
+        } else if (m_temp_drop_enabled) {
+            if (boost::starts_with(sline, ";_BRIDGE_TEMP_DROP_START"))
+                line.type = CoolingLine::TYPE_BRIDGE_TEMP_DROP_START;
+            else if (boost::starts_with(sline, ";_BRIDGE_TEMP_DROP_END"))
+                line.type = CoolingLine::TYPE_BRIDGE_TEMP_DROP_END;
+            else if (boost::starts_with(sline, "M104 ") && sline.find("; wave-overhang temp override") != std::string::npos)
+                line.type = CoolingLine::TYPE_WAVE_TEMP_OVERRIDE;
+            else if (boost::starts_with(sline, "M104 ") && sline.find("; wave-overhang temp restore") != std::string::npos)
+                line.type = CoolingLine::TYPE_WAVE_TEMP_RESTORE;
+            else if (boost::starts_with(sline, "M104 ") || boost::starts_with(sline, "M109 "))
+                line.type = CoolingLine::TYPE_NOZZLE_TEMP;
         }
 
         if (line.type != 0)
@@ -953,7 +976,9 @@ float CoolingBuffer::slow_down_layer(const std::string &gcode, std::vector<PerEx
     float longest_threshold = 0.f;
     for (const unsigned int extruder_id : m_extruder_ids)
         longest_threshold = std::max({ longest_threshold, float(m_config.fan_cooling_layer_time.get_at(extruder_id)),
-                                       float(m_config.slow_down_layer_time.get_at(extruder_id)) });
+                                       float(m_config.slow_down_layer_time.get_at(extruder_id)),
+                                       m_config.short_layer_temperature_drop_enable.get_at(extruder_id) ?
+                                           float(m_config.short_layer_temperature_time.get_at(extruder_id)) : 0.f });
     if (time_at_feed_rates > 1.1f * longest_threshold)
         return time_at_feed_rates;
 
@@ -1244,6 +1269,26 @@ std::string CoolingBuffer::apply_layer_cooldown(
     int                 current_feedrate  = 0;
     change_extruder_set_fan(true);
 
+    // Orca: nozzle temperature drops. A layer shorter than the threshold prints at the short layer drop, decided once at
+    // its start, for the extruder it starts with. A layer that changes filament keeps the normal temperature, as the
+    // filament change sets the temperature of the next filament; a layer without extrusion (no time) keeps the state.
+    // Bridges lower the temperature between the markers GCode writes around them, and the larger drop applies. While
+    // the wave-overhang override holds the temperature, nothing is emitted; its restore, or any other line that sets
+    // the nozzle temperature, replaces the lowered target, after which the drop in effect is set again.
+    bool bridge_temp_drop = false;
+    bool wave_temp_active = false;
+    if (m_temp_drop_enabled) {
+        if (layer_id == 0)
+            m_short_layer_temp_drop = false;
+        else if (layer_time > 0.f) {
+            const bool changes_filament = std::any_of(lines.begin(), lines.end(),
+                                                      [](const CoolingLine *line) { return (line->type & CoolingLine::TYPE_SET_TOOL) != 0; });
+            m_short_layer_temp_drop = !changes_filament && m_config.short_layer_temperature_drop_enable.get_at(m_current_extruder) &&
+                                      layer_time < float(m_config.short_layer_temperature_time.get_at(m_current_extruder));
+        }
+        new_gcode += this->nozzle_temperature_drop(layer_id, m_short_layer_temp_drop, false);
+    }
+
     // Orca: Reduce set fan commands by deferring the GCodeWriter::set_fan calls. Inspired by SuperSlicer
     // define fan_speed_change_requests and initialize it with all possible types fan speed change requests
     std::unordered_map<int, bool> fan_speed_change_requests = {{CoolingLine::TYPE_OVERHANG_FAN_START, false},
@@ -1367,6 +1412,26 @@ std::string CoolingBuffer::apply_layer_cooldown(
         } else if (line->type & CoolingLine::TYPE_BELT_BAND_END) {
             m_belt_band_active = false;
             need_set_fan       = true;
+        }
+        else if (line->type & (CoolingLine::TYPE_BRIDGE_TEMP_DROP_START | CoolingLine::TYPE_BRIDGE_TEMP_DROP_END)) {
+            // Orca: the marker is removed, and the drop applied unless the wave override holds the temperature.
+            bridge_temp_drop = (line->type & CoolingLine::TYPE_BRIDGE_TEMP_DROP_START) != 0;
+            if (!wave_temp_active)
+                new_gcode += this->nozzle_temperature_drop(layer_id, m_short_layer_temp_drop, bridge_temp_drop);
+        } else if (line->type & CoolingLine::TYPE_WAVE_TEMP_OVERRIDE) {
+            // Orca: the override replaces any lowered target, and its restore sets the normal temperature.
+            new_gcode.append(line_start, line_end - line_start);
+            wave_temp_active     = true;
+            m_temp_drop_extruder = -1;
+        } else if (line->type & (CoolingLine::TYPE_WAVE_TEMP_RESTORE | CoolingLine::TYPE_NOZZLE_TEMP)) {
+            // Orca: another nozzle temperature, such as the switch from the first-layer temperature on the second
+            // layer, replaces a lowered target, which is then set again.
+            new_gcode.append(line_start, line_end - line_start);
+            if (line->type & CoolingLine::TYPE_WAVE_TEMP_RESTORE)
+                wave_temp_active = false;
+            m_temp_drop_extruder = -1;
+            if (!wave_temp_active)
+                new_gcode += this->nozzle_temperature_drop(layer_id, m_short_layer_temp_drop, bridge_temp_drop);
         }
         else if (line->type & CoolingLine::TYPE_EXTRUDE_END) {
             // Just remove this comment.
@@ -1499,6 +1564,42 @@ std::string CoolingBuffer::apply_layer_cooldown(
         new_gcode.append(pos, gcode_end - pos);
 
     return new_gcode;
+}
+
+std::string CoolingBuffer::nozzle_temperature_drop(size_t layer_id, bool short_layer, bool bridge)
+{
+    const unsigned int extruder = m_current_extruder;
+    // The first layer prints at its own temperature, which nothing here changes.
+    int drop = 0;
+    if (layer_id > 0) {
+        if (short_layer)
+            drop = m_config.short_layer_temperature_drop.get_at(extruder);
+        if (bridge && m_config.bridge_temperature_drop_enable.get_at(extruder))
+            drop = std::max(drop, m_config.bridge_temperature_drop.get_at(extruder));
+    }
+    int target = 0;
+    if (drop > 0) {
+        // Never below the bottom of the filament's recommended range, or a floor any filament prints at when that is not set.
+        const size_t config_index = m_gcodegen.get_filament_config_index(int(extruder), layer_id);
+        const int    normal       = m_config.nozzle_temperature.get_at(config_index);
+        const int    range_low    = m_config.nozzle_temperature_range_low.get_at(config_index);
+        target = std::max(normal - drop, range_low > 0 ? range_low : 150);
+        if (target >= normal)
+            target = 0;
+    }
+
+    std::string gcode;
+    if (m_temp_drop_extruder >= 0 && (target == 0 || m_temp_drop_extruder != int(extruder))) {
+        const size_t config_index = m_gcodegen.get_filament_config_index(m_temp_drop_extruder, layer_id);
+        gcode += m_gcodegen.writer().set_temperature(unsigned(m_config.nozzle_temperature.get_at(config_index)), false, m_temp_drop_extruder);
+        m_temp_drop_extruder = -1;
+    }
+    if (target > 0 && (m_temp_drop_extruder != int(extruder) || m_temp_drop_target != target)) {
+        gcode += m_gcodegen.writer().set_temperature(unsigned(target), false, int(extruder));
+        m_temp_drop_extruder = int(extruder);
+        m_temp_drop_target   = target;
+    }
+    return gcode;
 }
 
 } // namespace Slic3r

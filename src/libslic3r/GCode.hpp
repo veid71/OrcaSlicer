@@ -900,6 +900,8 @@ protected:
     // Orca: the wave-overhang nozzle temperature in effect and the one to restore, 0 when no override is.
     int                                 m_wave_temp_override = 0;
     int                                 m_wave_temp_restore  = 0;
+    // Orca: a bridge temperature drop scope is open: the last path was a bridge with the drop enabled.
+    bool                                m_bridge_temp_drop_open = false;
     // Orca: the largest wave_overhang_min_layer_time of the regions that printed those waves.
     double                              m_wave_layer_min_time = 0.;
 
@@ -1027,6 +1029,8 @@ protected:
     // across consecutive wave paths; at a tool change and at the layer end.
     std::string close_wave_overrides();
     std::string close_wave_temp_override();
+    // Orca: end the bridge temperature drop scope _extrude_piece() leaves open across consecutive bridges.
+    std::string close_bridge_temp_drop();
     // First point of the path in the slicing frame, for the per-point first-layer test.
     Vec3d path_slicing_point(const ExtrusionPath &path) const;
     // Flow in mm³ per mm the path is extruded with, after the flow ratios (the first layer's when `on_first_layer`).

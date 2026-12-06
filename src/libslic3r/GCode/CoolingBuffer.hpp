@@ -50,6 +50,9 @@ private:
     // Apply slow down over G-code lines stored in per_extruder_adjustments, enable fan if needed.
     // Returns the adjusted G-code.
     std::string apply_layer_cooldown(const std::string &gcode, size_t layer_id, float layer_time, std::vector<PerExtruderAdjustments> &per_extruder_adjustments);
+    // Orca: the M104 that sets the current extruder to the lowered nozzle temperature a short layer and a bridge call for,
+    // or that restores a lowered one; empty when the target does not change.
+    std::string nozzle_temperature_drop(size_t layer_id, bool short_layer, bool bridge);
 
     // G-code snippet cached for the support layers preceding an object layer.
     std::string                 m_gcode;
@@ -89,6 +92,14 @@ private:
     // timed, unless a filament change comes before its first extrusion: then it is timed from that extrusion.
     size_t                      m_timed_from { std::string::npos };
     std::string                 m_timer_setup;
+
+    // Orca: nozzle temperature drops for bridges and short layers. Whether any filament enables one, whether the current
+    // layer prints at the short layer drop, and the extruder whose nozzle target is lowered (-1 for none) with that target.
+    // Kept across layers, so the temperature only changes when the drop does.
+    bool                        m_temp_drop_enabled { false };
+    bool                        m_short_layer_temp_drop { false };
+    int                         m_temp_drop_extruder { -1 };
+    int                         m_temp_drop_target { 0 };
 };
 
 }

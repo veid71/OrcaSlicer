@@ -2275,6 +2275,12 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     // BBS
     ((ConfigOptionInts,               nozzle_temperature_range_low))
     ((ConfigOptionInts,               nozzle_temperature_range_high))
+    // Orca: lower nozzle temperature for bridges and for short layers.
+    ((ConfigOptionBools,              bridge_temperature_drop_enable))
+    ((ConfigOptionInts,               bridge_temperature_drop))
+    ((ConfigOptionBools,              short_layer_temperature_drop_enable))
+    ((ConfigOptionInts,               short_layer_temperature_drop))
+    ((ConfigOptionFloats,             short_layer_temperature_time))
     ((ConfigOptionFloats,             wipe_distance))
     ((ConfigOptionBool,               enable_mixed_color_sublayer))
     ((ConfigOptionBool,               enable_prime_tower))

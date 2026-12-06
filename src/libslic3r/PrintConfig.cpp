@@ -9102,6 +9102,57 @@ void PrintConfigDef::init_fff_params()
     def->max = max_temp;
     def->set_default_value(new ConfigOptionInts { 240 });
 
+    // Orca: lower nozzle temperature for bridges and for short layers.
+    def = this->add("bridge_temperature_drop_enable", coBools);
+    def->label = L("Lower temperature for bridges");
+    def->tooltip = L("Lowers the nozzle temperature while bridges and internal bridges print, so the strands set sooner and sag "
+                     "less, and restores it after them. Consecutive bridges share one drop. The temperature is set without "
+                     "waiting, and the heater takes several seconds to cool, so a short bridge prints at little below the normal "
+                     "temperature: this works best with small drops and long bridges. Never lowers below the minimum of the "
+                     "recommended nozzle temperature range, or 150 degrees when that is not set, and leaves the first layer alone. "
+                     "When the bridge and the short layer drops apply together, the larger one is used.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBools { false });
+
+    def = this->add("bridge_temperature_drop", coInts);
+    def->label = L("Bridge temperature drop");
+    def->tooltip = L("How far below the nozzle temperature bridges print.");
+    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->min = 1;
+    def->max = 50;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInts { 10 });
+
+    def = this->add("short_layer_temperature_drop_enable", coBools);
+    def->label = L("Lower temperature for short layers");
+    def->tooltip = L("Lowers the nozzle temperature on layers whose estimated time is shorter than the threshold, such as the "
+                     "tops of small or thin parts, which otherwise get too little time to cool, and restores it at the first "
+                     "longer layer. The temperature is set without waiting at the start of the layer, so it takes effect over a "
+                     "run of short layers rather than on a single one. Not applied on layers that change filament. Never lowers "
+                     "below the minimum of the recommended nozzle temperature range, or 150 degrees when that is not set, and "
+                     "leaves the first layer alone.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBools { false });
+
+    def = this->add("short_layer_temperature_drop", coInts);
+    def->label = L("Short layer temperature drop");
+    def->tooltip = L("How far below the nozzle temperature short layers print.");
+    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->min = 1;
+    def->max = 50;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionInts { 10 });
+
+    def = this->add("short_layer_temperature_time", coFloats);
+    def->label = L("Short layer time");
+    def->tooltip = L("Layers whose estimated print time, after any slowdown for layer cooling, is shorter than this print at the "
+                     "lowered temperature.");
+    def->sidetext = L("s");
+    def->min = 0;
+    def->max = 1000;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloats { 15. });
+
     def = this->add("head_wrap_detect_zone", coPoints);
     def->label = "Head wrap detect zone"; //do not need translation
     def->mode = comDevelop;

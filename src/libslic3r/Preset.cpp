@@ -1664,6 +1664,9 @@ static std::vector<std::string> s_Preset_filament_options {/*"filament_colour", 
     //BBS
     "filament_wipe_distance", "additional_cooling_fan_speed", "additional_cooling_fan_speed_short_layer", "additional_cooling_fan_speed_overhang",
     "nozzle_temperature_range_low", "nozzle_temperature_range_high",
+    // Orca: lower nozzle temperature for bridges and for short layers
+    "bridge_temperature_drop_enable", "bridge_temperature_drop",
+    "short_layer_temperature_drop_enable", "short_layer_temperature_drop", "short_layer_temperature_time",
     "filament_extruder_variant",
     //SoftFever
     "enable_pressure_advance", "pressure_advance","adaptive_pressure_advance","adaptive_pressure_advance_model","adaptive_pressure_advance_overhangs", "adaptive_pressure_advance_bridges","chamber_temperature", "filament_shrink","filament_shrinkage_compensation_z", "support_material_interface_fan_speed","internal_bridge_fan_speed", "filament_notes" /*,"filament_seam_gap"*/,
