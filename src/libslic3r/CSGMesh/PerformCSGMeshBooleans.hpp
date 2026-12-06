@@ -1,6 +1,8 @@
 #ifndef PERFORMCSGMESHBOOLEANS_HPP
 #define PERFORMCSGMESHBOOLEANS_HPP
 
+#include <algorithm>
+#include <utility>
 #include <cstddef>
 #include <stack>
 #include <utility>
@@ -266,10 +268,10 @@ template<class It, class Visitor>
 std::tuple<BooleanFailReason,std::string, It> check_csgmesh_booleans(const Range<It> &csgrange, Visitor &&vfn)
 {
     using namespace detail_cgal;
-    BooleanFailReason fail_reason = BooleanFailReason::OK;
-    std::string fail_part_name;
+    // One slot per part: the parts are checked in parallel, so they must not share the failure they report.
+    std::vector<std::pair<BooleanFailReason, std::string>> failures(csgrange.size(), {BooleanFailReason::OK, std::string()});
     std::vector<CGALMeshPtr> cgalmeshes(csgrange.size());
-    auto check_part = [&csgrange, &cgalmeshes,&fail_reason,&fail_part_name](size_t i)
+    auto check_part = [&csgrange, &cgalmeshes, &failures](size_t i)
     {
         auto it = csgrange.begin();
         std::advance(it, i);
@@ -285,22 +287,19 @@ std::tuple<BooleanFailReason,std::string, It> check_csgmesh_booleans(const Range
         try {
             if (!m || MeshBoolean::cgal::empty(*m)) {
                 BOOST_LOG_TRIVIAL(info) << "check_csgmesh_booleans fails! mesh " << i << "/" << csgrange.size() << " is empty, cannot do boolean!";
-                fail_reason= BooleanFailReason::MeshEmpty;
-                fail_part_name = csgpart.name;
+                failures[i] = {BooleanFailReason::MeshEmpty, csgpart.name};
                 return;
             }
 
             if (!MeshBoolean::cgal::does_bound_a_volume(*m)) {
                 BOOST_LOG_TRIVIAL(info) << "check_csgmesh_booleans fails! mesh "<<i<<"/"<<csgrange.size()<<" does_bound_a_volume is false, cannot do boolean!";
-                fail_reason= BooleanFailReason::NotBoundAVolume;
-                fail_part_name = csgpart.name;
+                failures[i] = {BooleanFailReason::NotBoundAVolume, csgpart.name};
                 return;
             }
 
             if (MeshBoolean::cgal::does_self_intersect(*m)) {
                 BOOST_LOG_TRIVIAL(info) << "check_csgmesh_booleans fails! mesh " << i << "/" << csgrange.size() << " does_self_intersect is true, cannot do boolean!";
-                fail_reason= BooleanFailReason::SelfIntersect;
-                fail_part_name = csgpart.name;
+                failures[i] = {BooleanFailReason::SelfIntersect, csgpart.name};
                 return;
             }
         }
@@ -309,6 +308,10 @@ std::tuple<BooleanFailReason,std::string, It> check_csgmesh_booleans(const Range
         cgalmeshes[i] = std::move(m);
     };
     execution::for_each(ex_tbb, size_t(0), csgrange.size(), check_part);
+    // The first failing part, in part order.
+    const auto first_fail = std::find_if(failures.begin(), failures.end(), [](const auto &f) { return f.first != BooleanFailReason::OK; });
+    const BooleanFailReason fail_reason    = first_fail == failures.end() ? BooleanFailReason::OK : first_fail->first;
+    const std::string       fail_part_name = first_fail == failures.end() ? std::string() : first_fail->second;
 
     It ret = csgrange.end();
     for (size_t i = 0; i < csgrange.size(); ++i) {
@@ -332,11 +335,11 @@ std::tuple<BooleanFailReason, std::string, It> check_csgmesh_booleans(const Rang
         return check_csgmesh_booleans(csgrange, [](auto &) {});
     else {
         using namespace detail_mcut;
-        BooleanFailReason fail_reason = BooleanFailReason::OK;
-        std::string fail_part_name;
+        // One slot per part: the parts are checked in parallel, so they must not share the failure they report.
+        std::vector<std::pair<BooleanFailReason, std::string>> failures(csgrange.size(), {BooleanFailReason::OK, std::string()});
 
         std::vector<McutMeshPtr> McutMeshes(csgrange.size());
-        auto check_part = [&csgrange, &McutMeshes,&fail_reason,&fail_part_name](size_t i) {
+        auto check_part = [&csgrange, &McutMeshes, &failures](size_t i) {
             auto it = csgrange.begin();
             std::advance(it, i);
             auto& csgpart = *it;
@@ -350,8 +353,7 @@ std::tuple<BooleanFailReason, std::string, It> check_csgmesh_booleans(const Rang
 
             try {
                 if (!m || MeshBoolean::mcut::empty(*m)) {
-                    fail_reason=BooleanFailReason::MeshEmpty;
-                    fail_part_name = csgpart.name;
+                    failures[i] = {BooleanFailReason::MeshEmpty, csgpart.name};
                     return;
                 }
             }
@@ -360,6 +362,10 @@ std::tuple<BooleanFailReason, std::string, It> check_csgmesh_booleans(const Rang
             McutMeshes[i] = std::move(m);
         };
         execution::for_each(ex_tbb, size_t(0), csgrange.size(), check_part);
+        // The first failing part, in part order.
+        const auto first_fail = std::find_if(failures.begin(), failures.end(), [](const auto &f) { return f.first != BooleanFailReason::OK; });
+        const BooleanFailReason fail_reason    = first_fail == failures.end() ? BooleanFailReason::OK : first_fail->first;
+        const std::string       fail_part_name = first_fail == failures.end() ? std::string() : first_fail->second;
         return { fail_reason,fail_part_name, csgrange.end() };
     }
 }
