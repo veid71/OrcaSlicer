@@ -262,7 +262,8 @@ bool Moonraker::upload(PrintHostUpload upload_data, ProgressFn progress_fn, Erro
     // The folder is relative to the root: a leading slash would name the printer's file system root
     upload_parent_path.erase(0, upload_parent_path.find_first_not_of('/') == std::string::npos ? upload_parent_path.size() : upload_parent_path.find_first_not_of('/'));
     // Where the file lands relative to the root, as /printer/print/start expects it
-    const std::string upload_full_path = upload_data.upload_path.generic_string();
+    const std::string upload_full_path = upload_parent_path.empty() ? upload_filename.generic_string() :
+                                                                      upload_parent_path + "/" + upload_filename.generic_string();
     //ORCA: upload_data.storage is plumbed from the (future) per-printer storage dropdown. When unset,
     //      fall back to the Moonraker-standard "gcodes" root. Reading it through here means a UI
     //      addition later (storage picker) needs no change to this method.
