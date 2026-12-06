@@ -35,8 +35,8 @@ namespace Slic3r { namespace GUI {
 
 ProjectAutoSaveAction project_auto_save_action(const ProjectAutoSaveState& state)
 {
-    // Only a project Save writes without asking: never an untitled one, which would need a Save As dialog. A 3MF opened
-    // as a model - geometry only, from another slicer, downloaded - is overwritten only by an explicit Save.
+    // Only a project Save writes without asking: never an untitled one, which would need a Save As dialog. An opened 3MF
+    // file - this Orca's, another slicer's, downloaded - is overwritten only once Save or Save As has written it.
     if (!state.enabled || !state.has_file || !state.own_file || state.preview_only || !state.dirty)
         return ProjectAutoSaveAction::Nothing;
     if (state.modal_open || state.interacting || state.saving)

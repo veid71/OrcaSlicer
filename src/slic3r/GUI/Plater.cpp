@@ -17007,10 +17007,10 @@ void Plater::load_project(wxString const& filename2,
     if (loaded && !loaded_published && (load_restore || !(strategy & LoadStrategy::Silence))) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << " call set_project_filename: " << (load_restore ? originfile : filename);
         p->set_project_filename(load_restore ? originfile : filename);
-        // Opened as a project with its own settings, not as a model: geometry only, another slicer's 3MF or a CAD 3MF
-        // load no project config. A restored backup is always an Orca project whatever the original file was, so it
-        // is not known to be one: the next Save makes it so.
-        p->project_file_is_own = config_loaded && !load_restore;
+        // Auto-save overwrites only a file written by Save or Save As in this session: a 3MF does not tell whether
+        // this Orca, upstream Orca, Snapmaker Orca or Bambu Studio wrote it, and someone else's project must not be
+        // rewritten without asking. set_project_filename() above has cleared the flag.
+        (void) config_loaded;
         if (load_restore && originfile.IsEmpty()) {
         p->set_project_name(_L("Untitled"));
         }

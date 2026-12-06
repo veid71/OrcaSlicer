@@ -216,8 +216,9 @@ std::vector<Preference> build_table()
     // The checkbox and the interval's field share a row.
     t.checkbox(AUTO_SAVE_PROJECT_KEY, L("Auto-save project"),
                {L("Save the open project to its file every few minutes, so a crash or a forgotten save loses little."),
-                L("Only a project that already has a file is saved, and that file is overwritten as Save does. An untitled "
-                  "project is never saved automatically.")})
+                L("Only a project you have saved with Save or Save As since opening it is saved, and its file is overwritten "
+                  "as Save does. An opened file is left alone until you save it, so another person's project or a "
+                  "downloaded model is never rewritten without asking. An untitled project is never saved automatically.")})
         .own_row = true;
     Preference& auto_save_interval = t.number(AUTO_SAVE_PROJECT_INTERVAL_KEY, L("Auto-save project"), AUTO_SAVE_INTERVAL_MIN,
                                               AUTO_SAVE_INTERVAL_MAX, {L("Minutes between automatic saves of the project.")});
