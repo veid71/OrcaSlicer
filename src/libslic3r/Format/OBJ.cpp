@@ -10,18 +10,15 @@
 #include "objparser.hpp"
 
 #include <boost/filesystem/path.hpp>
-#include <boost/filesystem/operations.hpp>
 #include <cstddef>
 #include <algorithm>
 #include <cassert>
 #include <array>
 #include <cstring>
 #include <map>
-#include <ios>
 #include <string>
 
 #include <boost/log/trivial.hpp>
-#include <boost/nowide/fstream.hpp>
 #include <utility>
 
 #ifdef _WIN32
@@ -55,21 +52,11 @@ bool load_obj(const char *path, TriangleMesh *meshptr, ObjInfo& obj_info, std::s
                 continue;
             }
             exist_mtl = true;
-            bool                    mtl_name_is_path = false;
-            boost::filesystem::path mtl_abs_path(mtl_name);
-            if (boost::filesystem::exists(mtl_abs_path)) {
-                mtl_name_is_path = true;
-            }
-            boost::filesystem::path mtl_path;
-            if (!mtl_name_is_path) {
-                boost::filesystem::path full_path(path);
-                std::string             dir = full_path.parent_path().string();
-                auto                    mtl_file = dir + "/" + mtl_name;
-                boost::filesystem::path temp_mtl_path(mtl_file);
-                mtl_path = temp_mtl_path;
-            }
-            const std::string _mtl_path = (mtl_name_is_path ? mtl_abs_path : mtl_path).string();
-            if (boost::filesystem::exists(mtl_name_is_path ? mtl_abs_path : mtl_path)) {
+            // Only a material library inside the OBJ's folder is read, see resolve_resource_in_directory().
+            const boost::filesystem::path mtl_path = resource_path::resolve_resource_in_directory(
+                boost::filesystem::path(path).parent_path(), mtl_name, "load_obj: mtllib");
+            if (!mtl_path.empty()) {
+                const std::string _mtl_path = mtl_path.string();
                 if (!ObjParser::mtlparse(_mtl_path.c_str(), mtl_data)) {
                     BOOST_LOG_TRIVIAL(error) << "load_obj:load_mtl: failed to parse " << _mtl_path;
                     message = _L("load mtl in obj: failed to parse");
@@ -77,7 +64,7 @@ bool load_obj(const char *path, TriangleMesh *meshptr, ObjInfo& obj_info, std::s
                 }
             }
             else {
-                BOOST_LOG_TRIVIAL(error) << "load_obj: failed to load mtl_path:" << _mtl_path;
+                BOOST_LOG_TRIVIAL(error) << "load_obj: failed to load mtl_path:" << mtl_name;
             }
         }
     }
@@ -341,30 +328,18 @@ bool obj_to_textured_mesh(
             continue;
         }
 
-        // Resolve texture file path.
-        const boost::filesystem::path requested_tex_path(mtl.map_Kd);
-        const boost::filesystem::path tex_path = requested_tex_path.is_absolute() ?
-            resource_path::resolve_existing_path_case_insensitive(requested_tex_path, "obj_to_textured_mesh: map_Kd") :
-            resource_path::resolve_existing_relative_path_case_insensitive(
-                boost::filesystem::path(obj_directory), requested_tex_path, "obj_to_textured_mesh: map_Kd");
+        // Resolve the texture file inside the OBJ's folder, see resolve_resource_in_directory().
+        const boost::filesystem::path tex_path = resource_path::resolve_resource_in_directory(
+            boost::filesystem::path(obj_directory), mtl.map_Kd, "obj_to_textured_mesh: map_Kd");
 
         if (tex_path.empty()) {
-            BOOST_LOG_TRIVIAL(warning) << "obj_to_textured_mesh: texture not found: " << requested_tex_path;
+            BOOST_LOG_TRIVIAL(warning) << "obj_to_textured_mesh: texture not found: " << mtl.map_Kd;
             continue;
         }
 
-        // Read raw file bytes
-        boost::nowide::ifstream file(tex_path.string(), std::ios::binary | std::ios::ate);
-        if (!file.is_open())
-            continue;
-        auto file_size = file.tellg();
-        if (file_size <= 0)
-            continue;
-        file.seekg(0, std::ios::beg);
-
         TextureImage ti;
-        ti.data.resize(static_cast<size_t>(file_size));
-        file.read(reinterpret_cast<char*>(ti.data.data()), file_size);
+        if (!resource_path::read_resource_file(tex_path, ti.data, "obj_to_textured_mesh: map_Kd"))
+            continue;
         ti.width = -1;
         ti.height = -1;
         ti.channels = 0;

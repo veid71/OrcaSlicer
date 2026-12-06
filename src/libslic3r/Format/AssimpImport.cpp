@@ -18,12 +18,10 @@
 #include <boost/filesystem.hpp>
 #include <boost/filesystem/path.hpp>
 #include <boost/log/trivial.hpp>
-#include <boost/nowide/fstream.hpp>
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <ios>
 #include <limits>
 #include <sstream>
 #include <string>
@@ -94,26 +92,11 @@ void configure_importer(Assimp::Importer& importer, const std::string& path, uns
 
 bool read_external_texture_file(const boost::filesystem::path& path, TextureImage& out)
 {
-    boost::nowide::ifstream file(path.string(), std::ios::binary | std::ios::ate);
-    if (!file.is_open())
+    if (!resource_path::read_resource_file(path, out.data, "Assimp texture"))
         return false;
-
-    const std::streamoff size = file.tellg();
-    if (size <= 0)
-        return false;
-    if (static_cast<uintmax_t>(size) > static_cast<uintmax_t>(std::numeric_limits<size_t>::max()))
-        return false;
-
-    file.seekg(0);
     out.width = -1;
     out.height = -1;
     out.channels = 0;
-    out.data.resize(static_cast<size_t>(size));
-    file.read(reinterpret_cast<char*>(out.data.data()), size);
-    if (!file && !file.eof()) {
-        out.data.clear();
-        return false;
-    }
     return true;
 }
 

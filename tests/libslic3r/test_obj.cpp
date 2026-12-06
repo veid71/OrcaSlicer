@@ -11,6 +11,8 @@
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/Format/OBJ.hpp"
 
+#include <boost/filesystem/operations.hpp>
+#include <boost/filesystem/path.hpp>
 #include <boost/nowide/fstream.hpp>
 #include <string>
 #include <tuple>
@@ -229,4 +231,59 @@ TEST_CASE("An OBJ loads only if its vertex coordinates are finite and in range",
     ObjInfo      info;
     std::string  message;
     CHECK(load_obj(obj.string().c_str(), &mesh, info, message) == valid);
+}
+
+namespace {
+
+// Writes model/m.obj, a tetrahedron in material "a" that names the given material library, and
+// loads it. Returns whether it loaded; info.face_colors is filled only if the library was read.
+bool load_obj_with_mtllib(const boost::filesystem::path &model_dir, const std::string &mtllib, ObjInfo &info)
+{
+    boost::filesystem::create_directories(model_dir);
+    const boost::filesystem::path obj = model_dir / "m.obj";
+    {
+        boost::nowide::ofstream out(obj.string());
+        out << "mtllib " << mtllib << "\nv 0 0 0\nv 10 0 0\nv 0 10 0\nv 0 0 10\nusemtl a\n"
+               "f 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n";
+    }
+    TriangleMesh mesh;
+    std::string  message;
+    return load_obj(obj.string().c_str(), &mesh, info, message);
+}
+
+void write_material(const boost::filesystem::path &path)
+{
+    boost::filesystem::create_directories(path.parent_path());
+    boost::nowide::ofstream out(path.string());
+    out << "newmtl a\nKd 1 0 0\n";
+}
+
+} // namespace
+
+TEST_CASE("A material library in a subfolder of the OBJ is read, with either separator", "[OBJ]")
+{
+    const std::string mtllib = GENERATE(std::string("materials/a.mtl"), std::string("materials\\a.mtl"), std::string("MATERIALS/A.mtl"));
+    INFO("mtllib " << mtllib);
+    ScopedTemporaryDir dir("orca_obj_mtl");
+    write_material(dir.path() / "materials" / "a.mtl");
+
+    ObjInfo info;
+    REQUIRE(load_obj_with_mtllib(dir.path(), mtllib, info));
+    CHECK(info.face_colors.size() == 4);
+}
+
+TEST_CASE("A material library outside the OBJ's folder is not read, and the model still loads", "[OBJ][Regression]")
+{
+    // A network path would make Windows send the user's credentials to that host; an absolute or
+    // ".." path would read a file the model has no business with. Neither may be looked up.
+    ScopedTemporaryDir dir("orca_obj_mtl");
+    const boost::filesystem::path outside = dir.path() / "outside.mtl";
+    write_material(outside);
+    const std::string mtllib = GENERATE_COPY(std::string("\\\\host\\share\\outside.mtl"), std::string("//host/share/outside.mtl"),
+                                             outside.string(), std::string("../outside.mtl"));
+    INFO("mtllib " << mtllib);
+
+    ObjInfo info;
+    REQUIRE(load_obj_with_mtllib(dir.path() / "model", mtllib, info));
+    CHECK(info.face_colors.empty());
 }
