@@ -104,6 +104,9 @@ private:
     // lowered (-1 for none) with that target and the temperature a restore sets. Kept across layers, so the temperature
     // only changes when the drop does.
     bool                        m_temp_drop_enabled { false };
+    // Orca: whether the last role tag of the previous layer was an overhang wall or bridge, which a layer that starts
+    // with the same role does not repeat.
+    bool                        m_last_role_overhang { false };
     bool                        m_temp_drop_disabled { false };
     bool                        m_short_layer_temp_drop { false };
     int                         m_temp_drop_extruder { -1 };

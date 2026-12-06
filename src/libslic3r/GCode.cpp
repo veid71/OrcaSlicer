@@ -7864,10 +7864,10 @@ LayerResult GCode::process_layer(
                 InstanceToPrint &instance_to_print = instances_to_print[visit.instance_idx];
                 const auto& inst = instance_to_print.print_object.instances()[instance_to_print.instance_id];
                 const LayerToPrint &layer_to_print = layers[instance_to_print.layer_id];
-                // Not in the purge pass of wipe into infill or objects: the other objects' own extrusions on this layer
-                // come after it and must print before the pause.
-                if (print_wipe_extrusions == 0)
-                    gcode += pause_before_object(instance_to_print);
+                // In the purge pass of wipe into infill or objects too: purge into the paused object is part of its
+                // layer, so the pause comes before it. The other objects' own extrusions on this layer then print
+                // after the pause, which leaves the paused object's layer untouched.
+                gcode += pause_before_object(instance_to_print);
                 if (visit.first_visit && print_wipe_extrusions == (is_anything_overridden ? 1 : 0)) {
                     gcode += generate_object_skirt_group(print, instance_to_print.print_object, instance_to_print.instance_id, layer_tools, layer, extruder_id);
                     const PrintObject &vobj = instance_to_print.print_object;

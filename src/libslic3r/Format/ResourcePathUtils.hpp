@@ -339,7 +339,9 @@ inline boost::filesystem::path normalized_directory(const boost::filesystem::pat
 // The folder the given number of levels above a normalized_directory(), stopping at the root.
 inline boost::filesystem::path ancestor_directory(boost::filesystem::path dir, int levels)
 {
-    for (int i = 0; i < levels && dir.has_relative_path(); ++i)
+    // Never up to a drive or file system root, or one folder below it (C:\, /home): a model saved near the top of a
+    // drive must not open the whole drive or every user's files.
+    for (int i = 0; i < levels && dir.parent_path().parent_path().has_relative_path(); ++i)
         dir = dir.parent_path();
     return dir;
 }

@@ -333,13 +333,18 @@ void MotorResonanceAvoider::decide_nearest(std::vector<Piece *> &pieces, double 
                                         double(p->limits.max_acceleration) : double(p->limits.acceleration));
     }
     highest       = std::max(highest, lowest);
+    // Each piece's moves are checked once per acceleration tried, not once per affected move: a long curved wall
+    // with many moves in a band would otherwise take quadratic time.
     auto feasible = [&](double acceleration) {
+        std::map<const Piece *, std::vector<bool>> holds;
         for (const Affected &a : affected) {
             if (!a.unslowed || !holding_now[a.piece][a.index])
                 continue;
-            const std::vector<bool> holds = holds_speed(a.piece->moves, speeds_up[a.piece],
-                                                        std::max(acceleration, double(a.piece->limits.acceleration)), scv);
-            if (!holds[a.index])
+            auto it = holds.find(a.piece);
+            if (it == holds.end())
+                it = holds.emplace(a.piece, holds_speed(a.piece->moves, speeds_up[a.piece],
+                                                        std::max(acceleration, double(a.piece->limits.acceleration)), scv)).first;
+            if (!it->second[a.index])
                 return false;
         }
         return true;

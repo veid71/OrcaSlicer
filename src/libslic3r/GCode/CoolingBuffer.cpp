@@ -66,6 +66,7 @@ CoolingBuffer::CoolingBuffer(GCode &gcodegen) : m_config(gcodegen.config()), m_g
 void CoolingBuffer::reset(const Vec3d &position)
 {
     m_belt_band_active = false;
+    m_last_role_overhang = false;
     // BBS: add I and J axis to store center of arc
     m_current_pos.assign(7, 0.f);
     m_current_pos[0] = float(position.x());
@@ -187,6 +188,9 @@ static bool parse_nozzle_temperature(const std::string &sline, CoolingLine &line
         char      *end = nullptr;
         const long value = std::strtol(p + 1, &end, 10);
         if (key == 'S' && end != p + 1)
+            line.nozzle_temperature = int(std::clamp(value, 0L, 10000L));
+        // Marlin's M109 R waits for the temperature in either direction; S wins if both are given.
+        else if (key == 'R' && !g10 && end != p + 1 && line.nozzle_temperature < 0)
             line.nozzle_temperature = int(std::clamp(value, 0L, 10000L));
         else if (key == tool_key && end != p + 1)
             line.nozzle_tool = int(std::clamp(value, -1L, 1000L));
@@ -1127,13 +1131,47 @@ std::string CoolingBuffer::apply_layer_cooldown(
     bool wave_aux_override_active = false;
     // Orca: whether this layer prints overhang walls or bridges, from the role tags GCode writes for the
     // G-code processor, which unlike the fan markers exist whether or not the part fan reacts to overhangs.
-    const bool layer_has_overhang = [&gcode]() {
-        for (ExtrusionRole role : {erOverhangPerimeter, erBridgeInfill, erInternalBridgeInfill}) {
-            const std::string tag = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role) + ExtrusionEntity::role_to_string(role) + "\n";
-            if (gcode.find(tag) != std::string::npos)
-                return true;
+    // GCode writes a role tag only when the role changes, so a layer starting with the previous layer's last role has
+    // no tag for it: the role carried over counts when the layer extrudes before its first tag.
+    const bool layer_has_overhang = [this, &gcode]() {
+        const std::string role_tag = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role);
+        const auto is_overhang_role = [](std::string_view role) {
+            for (ExtrusionRole r : {erOverhangPerimeter, erBridgeInfill, erInternalBridgeInfill})
+                if (role == ExtrusionEntity::role_to_string(r))
+                    return true;
+            return false;
+        };
+        const bool carried      = m_last_role_overhang;
+        bool       has_overhang = false;
+        size_t     first_tag    = std::string::npos;
+        for (size_t pos = gcode.find(role_tag); pos != std::string::npos; pos = gcode.find(role_tag, pos + 1)) {
+            const size_t begin = pos + role_tag.size();
+            const size_t end   = std::min(gcode.find('\n', begin), gcode.size());
+            const bool   over  = is_overhang_role(std::string_view(gcode).substr(begin, end - begin));
+            if (first_tag == std::string::npos)
+                first_tag = pos;
+            has_overhang |= over;
+            m_last_role_overhang = over;
         }
-        return false;
+        if (!has_overhang && carried) {
+            // An extruding move before the first tag continues the previous layer's overhang role.
+            const std::string_view head = std::string_view(gcode).substr(0, first_tag == std::string::npos ? gcode.size() : first_tag);
+            for (size_t line = 0; line < head.size();) {
+                const size_t next = std::min(head.find('\n', line), head.size());
+                const std::string_view l = head.substr(line, next - line);
+                const std::string_view code = l.substr(0, l.find(';'));
+                const size_t           e    = code.find(" E");
+                // A move along X or Y that extrudes; retractions and unretractions do not count.
+                if ((boost::starts_with(code, "G1 ") || boost::starts_with(code, "G2 ") || boost::starts_with(code, "G3 ")) &&
+                    e != std::string_view::npos && e + 2 < code.size() && code[e + 2] != '-' &&
+                    (code.find(" X") != std::string_view::npos || code.find(" Y") != std::string_view::npos)) {
+                    has_overhang = true;
+                    break;
+                }
+                line = next + 1;
+            }
+        }
+        return has_overhang;
     }();
     auto change_extruder_set_fan = [ this, layer_id, layer_time, layer_has_overhang, &new_gcode, part_cooling_fan_min_pwm,
         &overhang_fan_control, &overhang_fan_speed, &overhang_fan_speeds, &overhang_fan_controls,
@@ -1470,7 +1508,9 @@ std::string CoolingBuffer::apply_layer_cooldown(
             new_gcode.append(line_start, line_end - line_start);
             if (line->type & CoolingLine::TYPE_WAVE_TEMP_RESTORE)
                 wave_temp_active = false;
-            const int tool = line->nozzle_tool >= 0 ? line->nozzle_tool : int(m_current_extruder);
+            // With one nozzle every temperature line sets the active filament's temperature, whatever its T says.
+            const int tool = line->nozzle_tool >= 0 && m_config.nozzle_diameter.values.size() > 1 ? line->nozzle_tool :
+                                                                                                    int(m_current_extruder);
             if (layer_id > 0 && line->nozzle_temperature >= 0 && size_t(tool) < m_temp_drop_base.size())
                 m_temp_drop_base[tool] = line->nozzle_temperature;
             if (tool == m_temp_drop_extruder)

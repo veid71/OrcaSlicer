@@ -213,7 +213,7 @@ TEST_CASE("Object labels of every style give the moves their object id", "[GCode
     CHECK(ids[4] == -1);
 }
 
-TEST_CASE("A loaded G-code's filament map only names extruders the printer has", "[GCodeProcessor][Regression]")
+TEST_CASE("A G-code whose filament map names extruders the printer lacks still loads", "[GCodeProcessor][Regression]")
 {
     // The map is 1-based in the file; 0 and values past the extruder count used to index per-extruder state out of range.
     const std::string map = GENERATE(std::string("100"), std::string("0"), std::string("1"));
