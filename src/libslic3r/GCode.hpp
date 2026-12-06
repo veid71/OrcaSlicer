@@ -972,6 +972,9 @@ protected:
     } m_overhang_layers_cache;
     unsigned int m_toolchange_count;
     coordf_t m_nominal_z;
+    // Orca: the last extrusion was a staggered (brick layer) wall printed above the layer, so the nozzle may still be
+    // raised above m_nominal_z.
+    bool     m_last_extrusion_raised { false };
     // Mixed-color sublayer state. Non-zero only while emitting a mixed slot's sub-layer:
     // scales extrusion flow to the sub-layer's share of the nominal layer height, and
     // reports that sub-height as the effective extrusion height. Reset to 0 afterwards.

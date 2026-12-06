@@ -1711,7 +1711,8 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             z = current_z;
             // Orca: a staggered (brick layer) wall printed last before the tool change leaves the nozzle raised above
             // the layer; the tower prints at the layer's height, not half a layer above it.
-            if (gcodegen.m_nominal_z > 0. && !gcodegen.config().belt_printer.value && z > gcodegen.m_nominal_z + EPSILON)
+            if (gcodegen.m_last_extrusion_raised && gcodegen.m_nominal_z > 0. && !gcodegen.config().belt_printer.value &&
+                z > gcodegen.m_nominal_z + EPSILON)
                 z = gcodegen.m_nominal_z;
         }
 
@@ -9903,6 +9904,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
 
     const ExtrusionPathSloped* sloped = dynamic_cast<const ExtrusionPathSloped*>(&path);
     const bool should_apply_staggered_offset = sloped == nullptr && !path.z_contoured && !is_approx(path.z_offset, 0.0f);
+    m_last_extrusion_raised = should_apply_staggered_offset && path.z_offset > 0.f;
     // path.z_offset is expressed in layer-height units.
     const double target_z = should_apply_staggered_offset ? m_nominal_z + path.z_offset * path.height : m_nominal_z;
 
