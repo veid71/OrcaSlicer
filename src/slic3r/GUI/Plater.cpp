@@ -14136,17 +14136,20 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
 
     //BBS: set the current plater's slice result to valid
     // A failed export or upload keeps a complete FFF slice valid, so Print and Export can be run again.
+    // A change applied after the worker finished but before this queued event arrived invalidates the
+    // G-code export step (and resets the G-code result) without cancelling, so an FFF slice is only valid
+    // while its G-code is still exported.
     if (!this->background_process.empty()) {
-        const bool slice_valid = evt.success() ||
-                                 (evt.export_failed() && printer_technology == ptFFF && this->background_process.finished());
-        this->background_process.get_current_plate()->update_slice_result_valid_state(slice_valid);
-        if (evt.success() && printer_technology == ptFFF) {
-            PartPlate*            plate  = this->background_process.get_current_plate();
-            const Print*          print  = this->background_process.fff_print();
+        const Print* print       = printer_technology == ptFFF ? this->background_process.fff_print() : nullptr;
+        const bool   gcode_ready = print != nullptr && print->is_step_done(psGCodeExport);
+        const bool   slice_valid = printer_technology == ptFFF ? gcode_ready && (evt.success() || evt.export_failed()) : evt.success();
+        PartPlate* plate = this->background_process.get_current_plate();
+        plate->update_slice_result_valid_state(slice_valid);
+        if (evt.success() && gcode_ready) {
             GCodeProcessorResult* result = plate->get_slice_result();
-            if (print != nullptr && result != nullptr)
-                slice_history.record(plate->id().id, *plate->config(), *print, *result, *wxGetApp().preset_bundle,
-                                     plate->get_objects_on_this_plate());
+            if (result != nullptr)
+                slice_history.record(plate->id().id, print->step_state_with_timestamp(psGCodeExport).timestamp, *plate->config(), *print,
+                                     *result, *wxGetApp().preset_bundle, plate->get_objects_on_this_plate());
         }
     }
 

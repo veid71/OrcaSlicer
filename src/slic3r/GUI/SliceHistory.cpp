@@ -134,9 +134,15 @@ bool same_global_settings(const DynamicPrintConfig &a, const DynamicPrintConfig 
 
 } // namespace
 
-bool SliceHistory::record(size_t plate, const DynamicPrintConfig &plate_config, const Print &print, const GCodeProcessorResult &result,
-                          const PresetBundle &presets, const std::vector<ModelObject *> &objects)
+bool SliceHistory::record(size_t plate, size_t gcode_stamp, const DynamicPrintConfig &plate_config, const Print &print,
+                          const GCodeProcessorResult &result, const PresetBundle &presets, const std::vector<ModelObject *> &objects)
 {
+    if (auto [it, inserted] = m_gcode_stamps.try_emplace(plate, gcode_stamp); !inserted) {
+        if (it->second == gcode_stamp)
+            return false;
+        it->second = gcode_stamp;
+    }
+
     SliceRecord rec;
     rec.plate     = plate;
     rec.when      = std::time(nullptr);
@@ -182,6 +188,7 @@ void SliceHistory::clear()
     m_records.clear();
     m_originals.clear();
     m_comparisons.clear();
+    m_gcode_stamps.clear();
 }
 
 const SliceHistory::Comparison &SliceHistory::compare(const SliceRecord &from, const SliceRecord &to) const

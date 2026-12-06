@@ -80,10 +80,13 @@ public:
 
     // Adds a finished slice. `objects` are the objects on the sliced plate: only their overrides are
     // recorded, so comparing and restoring a slice leaves the objects of other plates alone.
-    // Returns false when it repeats the plate's latest slice (same settings and same results), which
-    // happens when a plate that is already sliced is reported again.
-    bool record(size_t plate, const DynamicPrintConfig &plate_config, const Print &print, const GCodeProcessorResult &result, const PresetBundle &presets,
-                const std::vector<ModelObject *> &objects);
+    // `gcode_stamp` identifies the G-code the run produced (the timestamp of its G-code export step):
+    // a run that only exported or uploaded the plate's existing G-code reports the stamp again and
+    // adds nothing, even if a setting that re-slices nothing (such as the file name format) changed.
+    // Returns false when it repeats the plate's latest slice (same G-code, or same settings and same
+    // results), which happens when a plate that is already sliced is reported again.
+    bool record(size_t plate, size_t gcode_stamp, const DynamicPrintConfig &plate_config, const Print &print, const GCodeProcessorResult &result,
+                const PresetBundle &presets, const std::vector<ModelObject *> &objects);
     void clear();
 
     const std::deque<SliceRecord> &records() const { return m_records; }
@@ -112,6 +115,8 @@ private:
     // By the slices' seq; cleared with the records they were worked out from.
     mutable std::map<std::pair<uint64_t, uint64_t>, Comparison> m_comparisons;
     std::map<size_t, uint64_t> m_originals;
+    // By plate, the gcode_stamp of the last run reported, recorded or not.
+    std::map<size_t, size_t>   m_gcode_stamps;
     uint64_t                m_next_seq{1};
 };
 
