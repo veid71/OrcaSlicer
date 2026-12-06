@@ -272,18 +272,34 @@ TEST_CASE("A material library in a subfolder of the OBJ is read, with either sep
     CHECK(info.face_colors.size() == 4);
 }
 
-TEST_CASE("A material library outside the OBJ's folder is not read, and the model still loads", "[OBJ][Regression]")
+TEST_CASE("A material library in the folder above the OBJ is read", "[OBJ][Regression]")
 {
-    // A network path would make Windows send the user's credentials to that host; an absolute or
-    // ".." path would read a file the model has no business with. Neither may be looked up.
+    // Downloads often keep the OBJ in a subfolder, e.g. source/model.obj with mtllib ../model.mtl.
+    const std::string mtllib = GENERATE(std::string("../a.mtl"), std::string("..\\a.mtl"));
+    INFO("mtllib " << mtllib);
+    ScopedTemporaryDir dir("orca_obj_mtl");
+    write_material(dir.path() / "a.mtl");
+
+    ObjInfo info;
+    REQUIRE(load_obj_with_mtllib(dir.path() / "source", mtllib, info));
+    CHECK(info.face_colors.size() == 4);
+}
+
+TEST_CASE("A material library far outside the OBJ's folder is not read, and the model still loads", "[OBJ][Regression]")
+{
+    // A network path would make Windows send the user's credentials to that host; a path more than
+    // two folders above the OBJ's would read a file the model has no business with. Neither may be
+    // looked up.
     ScopedTemporaryDir dir("orca_obj_mtl");
     const boost::filesystem::path outside = dir.path() / "outside.mtl";
     write_material(outside);
-    const std::string mtllib = GENERATE_COPY(std::string("\\\\host\\share\\outside.mtl"), std::string("//host/share/outside.mtl"),
-                                             outside.string(), std::string("../outside.mtl"));
+    // An empty value stands for the absolute path, which differs between runs.
+    const std::string generated = GENERATE(std::string("\\\\host\\share\\outside.mtl"), std::string("//host/share/outside.mtl"),
+                                           std::string("../../../outside.mtl"), std::string());
+    const std::string mtllib    = generated.empty() ? outside.string() : generated;
     INFO("mtllib " << mtllib);
 
     ObjInfo info;
-    REQUIRE(load_obj_with_mtllib(dir.path() / "model", mtllib, info));
+    REQUIRE(load_obj_with_mtllib(dir.path() / "a" / "b" / "model", mtllib, info));
     CHECK(info.face_colors.empty());
 }

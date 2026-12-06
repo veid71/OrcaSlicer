@@ -3,6 +3,8 @@
 #include "../TexturePainting.hpp"
 #include "ResourcePathUtils.hpp"
 
+#include <assimp/DefaultIOSystem.h>
+#include <assimp/IOStream.hpp>
 #include <assimp/Importer.hpp>
 #include <assimp/color4.h>
 #include <assimp/config.h>
@@ -89,6 +91,40 @@ void configure_importer(Assimp::Importer& importer, const std::string& path, uns
         importer.SetPropertyBool(AI_CONFIG_IMPORT_FBX_READ_CAMERAS, false);
     }
 }
+
+// Assimp opens the files a model names itself (a glTF's buffers, an FBX's or DAE's external images)
+// through the importer's IOSystem. This one refuses network locations, so a model cannot make
+// Windows connect to another host and send it the user's credentials; see
+// resource_path::may_open_model_resource(). Local paths are left to Assimp, which resolves them
+// relative to the model itself.
+class NoNetworkIOSystem : public Assimp::DefaultIOSystem
+{
+public:
+    explicit NoNetworkIOSystem(std::string model_path) : m_model_path(std::move(model_path)) {}
+
+    bool Exists(const char* file) const override
+    {
+        return may_open(file) && Assimp::DefaultIOSystem::Exists(file);
+    }
+
+    Assimp::IOStream* Open(const char* file, const char* mode = "rb") override
+    {
+        return may_open(file) ? Assimp::DefaultIOSystem::Open(file, mode) : nullptr;
+    }
+
+private:
+    bool may_open(const char* file) const
+    {
+        if (file == nullptr)
+            return false;
+        if (resource_path::may_open_model_resource(m_model_path, file))
+            return true;
+        BOOST_LOG_TRIVIAL(warning) << "AssimpImport: ignoring file on a network path: " << file;
+        return false;
+    }
+
+    std::string m_model_path;
+};
 
 bool read_external_texture_file(const boost::filesystem::path& path, TextureImage& out)
 {
@@ -266,6 +302,8 @@ bool load_assimp_textured_model(const std::string& path, TexturedMesh& out, std:
     clear_textured_mesh(out);
 
     Assimp::Importer importer;
+    // The importer takes ownership of the IOSystem and deletes it.
+    importer.SetIOHandler(new NoNetworkIOSystem(path));
     const unsigned int flags = assimp_import_flags(path);
     configure_importer(importer, path, flags);
 

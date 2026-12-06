@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <ios>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <boost/filesystem.hpp>
@@ -198,19 +199,51 @@ inline boost::filesystem::path resolve_existing_relative_path_case_insensitive(
 
 // Model files name their resources (an OBJ's material library, textures) themselves, so a crafted
 // file could point anywhere. A network path (\\host\share, //host/share) makes Windows connect to
-// that host and send it the user's NTLM credentials as soon as anything touches the path, and any
-// other path outside the model's folder lets the file read the user's files. Resources are
-// therefore only looked up inside the folder of the model file, and every reference is checked
-// lexically before the filesystem sees it.
+// that host and send it the user's NTLM credentials as soon as anything touches the path, so it is
+// refused before the filesystem sees it. Other references are looked up near the model: in its
+// folder or up to two folders above it, as downloads commonly keep the model and its textures in
+// sibling folders (source/model.obj with textures/x.png). Every reference is checked lexically
+// before the filesystem sees it, and again after symbolic links are followed.
 
 // The largest resource file read into memory.
 constexpr std::uintmax_t MAX_RESOURCE_FILE_SIZE = std::uintmax_t(256) << 20;
+
+// How many folders above the model's folder a reference may reach.
+constexpr int MAX_RESOURCE_PARENT_LEVELS = 2;
 
 // True for a path to a network location: \\host\share, //host/share, and \\?\ or \\.\ device paths.
 inline bool is_network_path(const std::string& value)
 {
     auto is_separator = [](char c) { return c == '/' || c == '\\'; };
     return value.size() >= 2 && is_separator(value[0]) && is_separator(value[1]);
+}
+
+// True if opening value could reach another host: a network path or a file URI naming a remote
+// host, spelled directly or percent-encoded.
+inline bool names_network_location(const std::string& value)
+{
+    return file_uri_has_remote_authority(value) || is_network_path(value) ||
+           is_network_path(percent_decode_copy(strip_file_uri_prefix_copy(value)));
+}
+
+// True if a program reading model_path may open file, a file the model names (a glTF's buffers, an
+// FBX's images). Network locations are refused, except inside the folder of a model that is itself
+// on a network share, which the user chose to open. Local files are left to the caller. Touches no
+// file.
+inline bool may_open_model_resource(const std::string& model_path, const std::string& file)
+{
+    if (file.find('\0') != std::string::npos)
+        return false;
+    if (!names_network_location(file))
+        return true;
+    if (!is_network_path(model_path))
+        return false;
+    std::string folder    = ascii_lower_copy(portable_path_copy(boost::filesystem::path(model_path)).parent_path().generic_string());
+    std::string requested = ascii_lower_copy(portable_path_copy(boost::filesystem::path(file)).generic_string());
+    if (folder.empty() || folder.back() != '/')
+        folder += '/';
+    return requested.size() > folder.size() && requested.compare(0, folder.size(), folder) == 0 &&
+           (requested + '/').find("/../", folder.size() - 1) == std::string::npos;
 }
 
 // True for a relative reference spelled with '/' that cannot leave the directory it is joined to:
@@ -231,8 +264,8 @@ inline bool is_contained_relative_reference(const std::string& relative)
     return true;
 }
 
-// The part of an absolute path below base_dir, spelled with '/', if the path is spelled with
-// base_dir as its prefix; empty otherwise. Touches no file.
+// The part of a path below base_dir, spelled with '/', if the path, lexically normalised, is spelled
+// with base_dir as its prefix; empty otherwise. Touches no file.
 inline std::string relative_reference_inside(const boost::filesystem::path& base_dir, const boost::filesystem::path& path)
 {
     auto split = [](const boost::filesystem::path& value) {
@@ -274,13 +307,15 @@ inline bool resolves_inside_directory(const boost::filesystem::path& base_dir, c
     return !relative.empty() && relative != "." && *relative.begin() != "..";
 }
 
-// Finds a reference that is_contained_relative_reference() accepted inside base_dir, matching
-// names case-insensitively if needed.
+// Finds a relative reference inside base_dir, matching names case-insensitively if needed. A
+// reference is_contained_relative_reference() refuses is not looked up.
 inline boost::filesystem::path find_contained_resource(
     const boost::filesystem::path& base_dir,
     const std::string& relative,
     const char* context)
 {
+    if (!is_contained_relative_reference(relative))
+        return {};
     const boost::filesystem::path resolved = resolve_existing_relative_path_case_insensitive(base_dir, relative, context);
     if (resolved.empty())
         return {};
@@ -291,18 +326,37 @@ inline boost::filesystem::path find_contained_resource(
     return resolved;
 }
 
+// base_dir made absolute and lexically normal, without a trailing separator or ".". Touches no file.
+inline boost::filesystem::path normalized_directory(const boost::filesystem::path& base_dir)
+{
+    boost::filesystem::path dir =
+        boost::filesystem::absolute(base_dir.empty() ? boost::filesystem::path(".") : base_dir).lexically_normal();
+    while (dir.has_relative_path() && (dir.filename().empty() || dir.filename() == "."))
+        dir = dir.parent_path();
+    return dir;
+}
+
+// The folder the given number of levels above a normalized_directory(), stopping at the root.
+inline boost::filesystem::path ancestor_directory(boost::filesystem::path dir, int levels)
+{
+    for (int i = 0; i < levels && dir.has_relative_path(); ++i)
+        dir = dir.parent_path();
+    return dir;
+}
+
 // Resolves a resource a model file refers to (a path, after any URI decoding) to an existing file
-// inside base_dir, the model's folder. An absolute reference is accepted if it is spelled with
-// base_dir as its prefix. A reference that does not resolve there falls back to a file of the same
-// name directly in base_dir. Network paths are refused outright. Returns an empty path if nothing
-// is found.
+// near base_dir, the model's folder: a relative or absolute reference is accepted if, lexically
+// normalised, it lies inside the folder MAX_RESOURCE_PARENT_LEVELS above base_dir. A reference that
+// does not resolve there falls back to a file of the same name in base_dir, base_dir/textures or
+// base_dir/../textures. Network paths are refused outright. Returns an empty path if nothing is
+// found.
 inline boost::filesystem::path resolve_resource_in_directory(
     const boost::filesystem::path& base_dir,
     const std::string& reference,
     const char* context = "resource_path",
     bool allow_basename_fallback = true)
 {
-    if (reference.empty())
+    if (reference.empty() || reference.find('\0') != std::string::npos)
         return {};
     std::string portable = reference;
     std::replace(portable.begin(), portable.end(), '\\', '/');
@@ -311,24 +365,30 @@ inline boost::filesystem::path resolve_resource_in_directory(
         return {};
     }
 
-    const boost::filesystem::path base = boost::filesystem::absolute(base_dir.empty() ? boost::filesystem::path(".") : base_dir);
+    const boost::filesystem::path base = normalized_directory(base_dir);
+    const boost::filesystem::path root = ancestor_directory(base, MAX_RESOURCE_PARENT_LEVELS);
     const boost::filesystem::path requested(portable);
     const bool is_absolute = requested.has_root_directory() || requested.has_root_name() || looks_like_windows_absolute_path(requested);
-    const std::string relative = is_absolute ? relative_reference_inside(base, requested) : portable;
+    const std::string relative = relative_reference_inside(root, is_absolute ? requested : base / requested);
 
-    boost::filesystem::path resolved;
-    if (is_contained_relative_reference(relative))
-        resolved = find_contained_resource(base, relative, context);
+    boost::filesystem::path resolved = find_contained_resource(root, relative, context);
     if (!resolved.empty() || !allow_basename_fallback)
         return resolved;
 
     const std::string basename = requested.filename().generic_string();
-    if (basename == relative || !is_contained_relative_reference(basename))
+    if (!is_contained_relative_reference(basename))
         return {};
-    resolved = find_contained_resource(base, basename, context);
-    if (!resolved.empty())
-        BOOST_LOG_TRIVIAL(info) << context << ": resolved resource by basename from " << reference << " to " << resolved;
-    return resolved;
+    const boost::filesystem::path parent = ancestor_directory(base, 1);
+    const std::pair<boost::filesystem::path, std::string> fallbacks[] = {
+        { base, basename }, { base, "textures/" + basename }, { parent, "textures/" + basename } };
+    for (const auto& [dir, candidate] : fallbacks) {
+        resolved = find_contained_resource(dir, candidate, context);
+        if (!resolved.empty()) {
+            BOOST_LOG_TRIVIAL(info) << context << ": resolved resource by basename from " << reference << " to " << resolved;
+            return resolved;
+        }
+    }
+    return {};
 }
 
 // Reads a resource file found by the functions here, refusing one larger than MAX_RESOURCE_FILE_SIZE.

@@ -52,7 +52,7 @@ bool load_obj(const char *path, TriangleMesh *meshptr, ObjInfo& obj_info, std::s
                 continue;
             }
             exist_mtl = true;
-            // Only a material library inside the OBJ's folder is read, see resolve_resource_in_directory().
+            // Only a material library near the OBJ's folder is read, see resolve_resource_in_directory().
             const boost::filesystem::path mtl_path = resource_path::resolve_resource_in_directory(
                 boost::filesystem::path(path).parent_path(), mtl_name, "load_obj: mtllib");
             if (!mtl_path.empty()) {
@@ -328,7 +328,7 @@ bool obj_to_textured_mesh(
             continue;
         }
 
-        // Resolve the texture file inside the OBJ's folder, see resolve_resource_in_directory().
+        // Resolve the texture file near the OBJ's folder, see resolve_resource_in_directory().
         const boost::filesystem::path tex_path = resource_path::resolve_resource_in_directory(
             boost::filesystem::path(obj_directory), mtl.map_Kd, "obj_to_textured_mesh: map_Kd");
 
