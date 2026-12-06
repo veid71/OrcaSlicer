@@ -9128,33 +9128,9 @@ static void log_substitutions(const PresetsConfigSubstitutions& substitutions, c
 // Otherwise the user is asked, and unless they keep them, they are removed from `configs` before loading.
 static void confirm_file_post_process_scripts(wxWindow *parent, const std::string &file, const std::vector<DynamicPrintConfig *> &configs)
 {
-    // The user's own: the scripts of the edited process and of every process preset they have.
-    std::vector<std::string> own = post_process_scripts(wxGetApp().preset_bundle->prints.get_edited_preset().config);
-    for (const Preset &preset : wxGetApp().preset_bundle->prints)
-        if (!preset.is_project_embedded)
-            for (std::string &script : post_process_scripts(preset.config))
-                own.push_back(std::move(script));
-    std::vector<std::string> foreign;
-    for (const DynamicPrintConfig *config : configs)
-        for (const std::string &script : post_process_scripts(*config))
-            if (std::find(own.begin(), own.end(), script) == own.end() && std::find(foreign.begin(), foreign.end(), script) == foreign.end())
-                foreign.push_back(script);
-    if (foreign.empty())
-        return;
-
-    wxString list;
-    for (const std::string &script : foreign)
-        list += "\n    " + from_u8(script);
-    // TRN %1% is a file name, %2% the list of commands it contains, one per line.
-    MessageDialog dlg(parent,
-                      format_wxstr(_L("\"%1%\" contains post-processing scripts. They run as programs on this computer each time "
-                                      "the G-code is exported or, on some printers, sliced:\n%2%\n\n"
-                                      "Only keep them if you trust where this file came from. Keep the scripts?"),
-                                   from_path(boost::filesystem::path(file).filename()), list),
-                      _L("Post-processing scripts in file"), wxYES_NO | wxNO_DEFAULT | wxICON_WARNING);
-    dlg.SetButtonLabel(wxID_YES, _L("Keep scripts"));
-    dlg.SetButtonLabel(wxID_NO, _L("Remove scripts"));
-    if (dlg.ShowModal() == wxID_YES)
+    const std::vector<std::string> foreign = wxGetApp().preset_bundle->foreign_post_process_scripts(
+        std::vector<const DynamicPrintConfig *>(configs.begin(), configs.end()));
+    if (foreign.empty() || confirm_post_process_scripts(parent, from_path(boost::filesystem::path(file).filename()), foreign))
         return;
     for (DynamicPrintConfig *config : configs)
         remove_post_process_scripts(*config);

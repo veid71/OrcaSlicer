@@ -452,8 +452,10 @@ public:
     void        load_config_file();
     // Import preset files (.json, .zip, .orca_printer, .orca_filament, .orca_bundle) as the Import Configs
     // dialog does, then refresh the presets. `confirm` answers for each preset that exists already
-    // (0 no, 1 yes, 2 no to all, 3 yes to all). Returns the files imported.
-    std::vector<std::string> import_configs(std::vector<std::string> files, std::function<int(const std::string &)> confirm);
+    // (0 no, 1 yes, 2 no to all, 3 yes to all). Post-processing scripts that are not the user's own are imported
+    // only if `ask_post_process_scripts` and the user keeps them. Returns the files imported.
+    std::vector<std::string> import_configs(std::vector<std::string> files, std::function<int(const std::string &)> confirm,
+                                            bool ask_post_process_scripts = false);
     // Open a config file. Return true if loaded.
     bool        load_config_file(const std::string &path);
 

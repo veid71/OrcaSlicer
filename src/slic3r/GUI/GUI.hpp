@@ -2,6 +2,7 @@
 #define slic3r_GUI_hpp_
 
 #include <string>
+#include <vector>
 namespace boost { class any; }
 namespace boost::filesystem { class path; }
 
@@ -53,6 +54,10 @@ inline void show_info(wxWindow* parent, const std::string& message,const std::st
 void warning_catcher(wxWindow* parent, const wxString& message);
 void show_substitutions_info(const PresetsConfigSubstitutions& presets_config_substitutions);
 void show_substitutions_info(const ConfigSubstitutions& config_substitutions, const std::string& filename);
+// Asks whether to keep the post-processing scripts (see PresetBundle::foreign_post_process_scripts()) that `source`,
+// the file or preset bundle shown to the user, brings. They run as programs on this computer each time the G-code is
+// exported or, on some printers, sliced (compare PrusaSlicer CVE-2023-47268). True keeps them.
+bool confirm_post_process_scripts(wxWindow* parent, const wxString& source, const std::vector<std::string>& scripts);
 
 // Creates a wxCheckListBoxComboPopup inside the given wxComboCtrl, filled with the given text and items.
 // Items data must be separated by '|', and contain the item name to be shown followed by its initial value (0 for false, 1 for true).

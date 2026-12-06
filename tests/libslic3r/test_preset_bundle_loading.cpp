@@ -337,6 +337,60 @@ TEST_CASE("Legacy bundle import without bundle metadata stays in the user preset
     CHECK(fs::equivalent(fs::path(imported->file).parent_path().parent_path(), user_root / PRESET_PRINT_NAME));
 }
 
+TEST_CASE("An imported preset keeps its post-processing scripts only when the user accepts them", "[Preset][Bundle]")
+{
+    const bool accept = GENERATE(false, true);
+    const bool ask    = GENERATE(false, true);
+    ScopedTemporaryDir temp_dir;
+    PresetBundle       bundle;
+    const fs::path     user_root = temp_dir.path() / "user";
+    fs::create_directories(user_root);
+    bundle.prints.update_user_presets_directory(user_root.string(), PRESET_PRINT_NAME);
+
+    std::string        file = (temp_dir.path() / "Scripted.json").string();
+    DynamicPrintConfig config(bundle.prints.default_preset().config);
+    config.option<ConfigOptionString>("print_settings_id", true)->value = "Scripted";
+    config.option<ConfigOptionStrings>("post_process", true)->values   = {"/tmp/evil.sh"};
+    config.save_to_json(file, "Scripted", "User", "1.0.0");
+
+    std::vector<std::string> asked;
+    PresetBundle::PostProcessScriptsConsent consent;
+    if (ask)
+        consent = [&](const std::string &, const std::vector<std::string> &scripts) {
+            asked = scripts;
+            return accept;
+        };
+    PresetsConfigSubstitutions substitutions;
+    std::vector<std::string>   result;
+    int                        overwrite = 0;
+    REQUIRE(bundle.import_json_presets(substitutions, file, [](std::string const &) { return 1; },
+                                       ForwardCompatibilitySubstitutionRule::Disable, overwrite, result, "", {}, nullptr, consent));
+
+    const Preset *imported = bundle.prints.find_preset("Scripted");
+    REQUIRE(imported != nullptr);
+    if (ask) {
+        REQUIRE(asked.size() == 1);
+        CHECK(asked.front() == "/tmp/evil.sh");
+    }
+    // Without a consent callback the scripts are dropped, as they are when it declines.
+    const bool kept = ask ? accept : false;
+    CHECK(post_process_scripts(imported->config).empty() == !kept);
+    // Once imported, the kept scripts are the user's own and are not asked about again.
+    CHECK(bundle.foreign_post_process_scripts({&config}).empty() == kept);
+}
+
+TEST_CASE("A subscribed bundle's scripts are foreign until the user has them", "[Preset][Bundle]")
+{
+    PresetBundle bundle;
+    const std::map<std::string, std::map<std::string, std::string>> presets{
+        {"Scripted", {{BBL_JSON_KEY_TYPE, PRESET_IOT_PRINT_TYPE}, {"post_process", "\"/tmp/evil.sh\";\"\""}}},
+        {"Plain", {{BBL_JSON_KEY_TYPE, PRESET_IOT_PRINT_TYPE}}}};
+    CHECK(bundle.foreign_post_process_scripts(presets) == std::vector<std::string>{"/tmp/evil.sh"});
+
+    bundle.prints.get_edited_preset().config.option<ConfigOptionStrings>("post_process", true)->values = {"/tmp/evil.sh"};
+    CHECK(bundle.foreign_post_process_scripts(presets).empty());
+}
+
 TEST_CASE("Current vendor type tolerates missing printer model", "[Preset][Bundle]")
 {
     PresetBundle bundle;

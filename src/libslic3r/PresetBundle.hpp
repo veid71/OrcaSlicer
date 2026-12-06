@@ -312,15 +312,29 @@ public:
     bool reload_local_bundle(const std::string& preset_folder, const std::string& bundle_id, std::string* error = nullptr);
     std::vector<std::string> list_local_bundle_ids(const std::string& preset_folder);
     // Orca: Import subscribed bundle presets (load and save to disk in one operation), handles one bundle at a time
+    // Post-processing scripts of the bundle's presets are kept only with keep_post_process_scripts; see
+    // foreign_post_process_scripts() for asking first.
     PresetsConfigSubstitutions update_subscribed_presets(AppConfig& config,
                                                          const std::map<std::string, std::map<std::string, std::string>>& bundle_presets,
                                                          const BundleMetadata& remote_metadata,
-                                                         ForwardCompatibilitySubstitutionRule rule);
+                                                         ForwardCompatibilitySubstitutionRule rule,
+                                                         bool keep_post_process_scripts = false);
+
+    // Asked with an imported file and the post-processing scripts (see foreign_post_process_scripts()) it brings;
+    // true keeps them. Without one, or when it declines, the scripts are not imported.
+    using PostProcessScriptsConsent = std::function<bool(const std::string& file, const std::vector<std::string>& scripts)>;
+
+    // The post-processing scripts of `configs` that are not the user's own, i.e. not in the edited process or any
+    // process preset outside a project. They run as programs on this computer, so a file must not bring them unasked.
+    std::vector<std::string> foreign_post_process_scripts(const std::vector<const DynamicPrintConfig*>& configs) const;
+    // The same for presets in the key/value form of the cloud (update_subscribed_presets()).
+    std::vector<std::string> foreign_post_process_scripts(const std::map<std::string, std::map<std::string, std::string>>& presets) const;
 
     PresetsConfigSubstitutions import_presets(std::vector<std::string>& files,
                                               std::function<int(std::string const&)> override_confirm,
                                               ForwardCompatibilitySubstitutionRule rule,
-                                              AppConfig& config);
+                                              AppConfig& config,
+                                              const PostProcessScriptsConsent& confirm_scripts = nullptr);
 
     bool import_json_presets(PresetsConfigSubstitutions& substitutions,
                              std::string& file,
@@ -330,7 +344,8 @@ public:
                              std::vector<std::string>& result,
                              const std::string& bundle_dir = "",
                              const std::map<std::string, std::string> &bed_asset_paths = {},
-                             bool *bed_paths_loaded = nullptr);
+                             bool *bed_paths_loaded = nullptr,
+                             const PostProcessScriptsConsent& confirm_scripts = nullptr);
                              
     void save_user_presets(AppConfig& config, std::map<std::string, std::string>& need_to_delete_list);
     void check_and_fix_user_presets_syncinfo(const std::string& user_id);

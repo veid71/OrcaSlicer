@@ -52,6 +52,7 @@
 #include <wx/base64.h>
 #include <ctime>
 #include <boost/filesystem/operations.hpp>
+#include <boost/filesystem/path.hpp>
 #include "slic3r/GUI/calib_dlg.hpp"
 #include "slic3r/GUI/ParamsPanel.hpp"
 #include "slic3r/GUI/UnsavedChangesDialog.hpp"
@@ -4301,7 +4302,7 @@ void MainFrame::load_config_file()
             int           res = dlg.ShowModal();
             int           ids[]{wxID_NO, wxID_YES, wxID_NOTOALL, wxID_YESTOALL};
             return std::find(ids, ids + 4, res) - ids;
-        });
+        }, true);
     auto msg = wxString::Format(_L_PLURAL("There is %d config imported. (Only non-system and compatible configs)",
         "There are %d configs imported. (Only non-system and compatible configs)", cfiles.size()), cfiles.size());
     if(cfiles.empty())
@@ -4311,9 +4312,33 @@ void MainFrame::load_config_file()
     dlg2.ShowModal();
 }
 
-std::vector<std::string> MainFrame::import_configs(std::vector<std::string> files, std::function<int(const std::string &)> confirm)
+std::vector<std::string> MainFrame::import_configs(std::vector<std::string> files, std::function<int(const std::string &)> confirm,
+                                                   bool ask_post_process_scripts)
 {
-    wxGetApp().preset_bundle->import_presets(files, confirm, ForwardCompatibilitySubstitutionRule::Enable, *wxGetApp().app_config);
+    // Asked once for the whole import: scripts kept are not asked about again, and once the user removes
+    // scripts, the rest of the import loses its scripts too.
+    std::vector<std::string>                kept_scripts;
+    bool                                    removed = false;
+    PresetBundle::PostProcessScriptsConsent confirm_scripts;
+    if (ask_post_process_scripts)
+        confirm_scripts = [this, &kept_scripts, &removed](const std::string &file, const std::vector<std::string> &scripts) {
+            if (removed)
+                return false;
+            std::vector<std::string> unseen;
+            for (const std::string &script : scripts)
+                if (std::find(kept_scripts.begin(), kept_scripts.end(), script) == kept_scripts.end())
+                    unseen.push_back(script);
+            if (unseen.empty())
+                return true;
+            if (!confirm_post_process_scripts(this, from_path(boost::filesystem::path(file).filename()), unseen)) {
+                removed = true;
+                return false;
+            }
+            kept_scripts.insert(kept_scripts.end(), unseen.begin(), unseen.end());
+            return true;
+        };
+    wxGetApp().preset_bundle->import_presets(files, confirm, ForwardCompatibilitySubstitutionRule::Enable, *wxGetApp().app_config,
+                                             confirm_scripts);
     if (!files.empty()) {
         wxGetApp().app_config->update_config_dir(get_dir_name(files.back()));
         wxGetApp().load_current_presets();

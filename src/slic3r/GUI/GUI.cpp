@@ -332,6 +332,23 @@ void warning_catcher(wxWindow* parent, const wxString& message)
 	msg.ShowModal();
 }
 
+bool confirm_post_process_scripts(wxWindow* parent, const wxString& source, const std::vector<std::string>& scripts)
+{
+	wxString list;
+	for (const std::string& script : scripts)
+		list += "\n    " + from_u8(script);
+	// TRN %1% is a file name, %2% the list of commands it contains, one per line.
+	MessageDialog dlg(parent,
+	                  format_wxstr(_L("\"%1%\" contains post-processing scripts. They run as programs on this computer each time "
+	                                  "the G-code is exported or, on some printers, sliced:\n%2%\n\n"
+	                                  "Only keep them if you trust where this file came from. Keep the scripts?"),
+	                               source, list),
+	                  _L("Post-processing scripts in file"), wxYES_NO | wxNO_DEFAULT | wxICON_WARNING);
+	dlg.SetButtonLabel(wxID_YES, _L("Keep scripts"));
+	dlg.SetButtonLabel(wxID_NO, _L("Remove scripts"));
+	return dlg.ShowModal() == wxID_YES;
+}
+
 static wxString bold(const wxString& str)
 {
 	return wxString::Format("<b>%s</b>", str);

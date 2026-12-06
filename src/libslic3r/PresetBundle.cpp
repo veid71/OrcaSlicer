@@ -2377,11 +2377,43 @@ bool append_printer_bed_assets(mz_zip_archive &zip, const DynamicPrintConfig &co
     return true;
 }
 
+std::vector<std::string> PresetBundle::foreign_post_process_scripts(const std::vector<const DynamicPrintConfig *> &configs) const
+{
+    std::vector<std::string> own = post_process_scripts(prints.get_edited_preset().config);
+    for (const Preset &preset : prints)
+        if (!preset.is_project_embedded)
+            for (std::string &script : post_process_scripts(preset.config))
+                own.push_back(std::move(script));
+    std::vector<std::string> foreign;
+    for (const DynamicPrintConfig *config : configs)
+        for (const std::string &script : post_process_scripts(*config))
+            if (std::find(own.begin(), own.end(), script) == own.end() && std::find(foreign.begin(), foreign.end(), script) == foreign.end())
+                foreign.push_back(script);
+    return foreign;
+}
+
+std::vector<std::string> PresetBundle::foreign_post_process_scripts(const std::map<std::string, std::map<std::string, std::string>> &presets) const
+{
+    std::vector<DynamicPrintConfig> configs;
+    for (const auto &preset : presets) {
+        const auto it = preset.second.find("post_process");
+        if (it == preset.second.end())
+            continue;
+        configs.emplace_back();
+        configs.back().option<ConfigOptionStrings>("post_process", true)->deserialize(it->second);
+    }
+    std::vector<const DynamicPrintConfig *> pointers;
+    for (const DynamicPrintConfig &config : configs)
+        pointers.push_back(&config);
+    return foreign_post_process_scripts(pointers);
+}
+
 // Import presets from UI control
 PresetsConfigSubstitutions PresetBundle::import_presets(std::vector<std::string> &              files,
                                                         std::function<int(std::string const &)> override_confirm,
                                                         ForwardCompatibilitySubstitutionRule    rule,
-                                                        AppConfig&                            config)
+                                                        AppConfig&                            config,
+                                                        const PostProcessScriptsConsent&      confirm_scripts)
 {
     bundles.PauseRead(); // Pause threads from reading
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " entry";
@@ -2394,7 +2426,7 @@ PresetsConfigSubstitutions PresetBundle::import_presets(std::vector<std::string>
     this->update_user_presets_directory(user_id);
     for (auto &file : files) {
         if (Slic3r::is_json_file(file)) {
-            import_json_presets(substitutions, file, override_confirm, rule, overwrite, result);
+            import_json_presets(substitutions, file, override_confirm, rule, overwrite, result, "", {}, nullptr, confirm_scripts);
         }
         // Determine if it is a preset bundle
         if (boost::iends_with(file, ".orca_printer") || boost::iends_with(file, ".orca_bundle") || boost::iends_with(file, ".orca_filament") || boost::iends_with(file, ".zip")) {
@@ -2530,9 +2562,15 @@ PresetsConfigSubstitutions PresetBundle::import_presets(std::vector<std::string>
                         const auto paths_it = bed_paths_by_printer.find(zip_entry);
                         const std::map<std::string, std::string> &this_bed_paths =
                             paths_it != bed_paths_by_printer.end() ? paths_it->second : no_bed_paths;
+                        // Ask about the scripts of an extracted preset under the name of the file the user picked.
+                        PostProcessScriptsConsent confirm_bundle_scripts;
+                        if (confirm_scripts)
+                            confirm_bundle_scripts = [&confirm_scripts, &file](const std::string &, const std::vector<std::string> &scripts) {
+                                return confirm_scripts(file, scripts);
+                            };
                         bool is_success = import_json_presets(substitutions, target_file_path, override_confirm, rule, overwrite, result,
                                                               has_bundle_structure ? bundle_base_dir.string() : std::string(),
-                                                              this_bed_paths, &bed_paths_loaded);
+                                                              this_bed_paths, &bed_paths_loaded, confirm_bundle_scripts);
                         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " import target file: " << target_file_path << " import result" << is_success;
                     }
                 }
@@ -2590,7 +2628,8 @@ bool PresetBundle::import_json_presets(PresetsConfigSubstitutions &            s
                                        std::vector<std::string> &              result,
                                        const std::string &                     bundle_dir,
                                        const std::map<std::string, std::string> &      bed_asset_paths,
-                                       bool *                                          bed_paths_loaded)
+                                       bool *                                          bed_paths_loaded,
+                                       const PostProcessScriptsConsent &               confirm_scripts)
 {
     try {
         DynamicPrintConfig config;
@@ -2640,6 +2679,13 @@ bool PresetBundle::import_json_presets(PresetsConfigSubstitutions &            s
         if (overwrite == 0 || overwrite == 2) {
             BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << " Preset already present, not loading: " << preset_name;
             return false;
+        }
+
+        // Scripts the user did not accept are dropped before the merge, so an inherited preset keeps its parent's.
+        if (const std::vector<std::string> scripts = foreign_post_process_scripts({&config});
+            !scripts.empty() && !(confirm_scripts && confirm_scripts(file, scripts))) {
+            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << " Not importing the post-processing scripts of " << preset_name;
+            config.erase("post_process");
         }
 
         DynamicPrintConfig new_config;
@@ -2774,7 +2820,8 @@ PresetsConfigSubstitutions PresetBundle::update_subscribed_presets(
     AppConfig& config,
     const std::map<std::string, std::map<std::string, std::string>>& bundle_presets,
     const BundleMetadata& remote_metadata,
-    ForwardCompatibilitySubstitutionRule substitution_rule)
+    ForwardCompatibilitySubstitutionRule substitution_rule,
+    bool keep_post_process_scripts)
 {
     PresetsConfigSubstitutions substitutions;
     std::string errors_cumulative;
@@ -2909,6 +2956,9 @@ PresetsConfigSubstitutions PresetBundle::update_subscribed_presets(
         auto inherits_iter = value_map.find(BBL_JSON_KEY_INHERITS);
         if (inherits_iter != value_map.end() && !inherits_iter->second.empty() && bundle_presets.find(inherits_iter->second) != bundle_presets.end())
             inherits_iter->second = get_preset_canonical_name(inherits_iter->second, subscribed_origin);
+        // Someone else's bundle must not bring programs to run here unasked; an inherited preset keeps its parent's.
+        if (!keep_post_process_scripts && value_map.erase("post_process") > 0)
+            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << " not importing the post-processing scripts of " << preset_name;
 
         try {
             PresetCollection* preset_collection = nullptr;

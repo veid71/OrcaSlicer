@@ -7811,6 +7811,16 @@ void GUI_App::sync_preset(Preset* preset, bool force)
     }
 }
 
+// Whether a subscribed bundle keeps its presets' post-processing scripts: yes if they are all the user's own
+// (an earlier version of the bundle they accepted included), otherwise only if the user keeps them. Asked only
+// when a new or updated bundle brings scripts the user has not got, as these run on this computer.
+static bool keep_bundle_post_process_scripts(const std::map<std::string, std::map<std::string, std::string>> &bundle_presets,
+                                             const BundleMetadata                                             &metadata)
+{
+    const std::vector<std::string> scripts = wxGetApp().preset_bundle->foreign_post_process_scripts(bundle_presets);
+    return scripts.empty() || confirm_post_process_scripts(wxGetApp().mainframe, from_u8(metadata.name), scripts);
+}
+
 void GUI_App::update_single_bundle(wxCommandEvent& evt)
 {
     if (!m_agent || !m_agent->is_user_login()) return;
@@ -7845,10 +7855,12 @@ void GUI_App::update_single_bundle(wxCommandEvent& evt)
             preset_bundle->bundles.ReadUnlock();
 
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << "ORCA : CallAfter from update_single_bundle function actually updating subscribed presets";
-            
+
+            // Asked before taking the lock, which the dialog's event loop must not hold.
+            const bool keep_scripts = keep_bundle_post_process_scripts(bundle_presets, remote_metadata);
             preset_bundle->bundles.WriteLock();
-            
-            preset_bundle->update_subscribed_presets(*app_config, bundle_presets, remote_metadata, ForwardCompatibilitySubstitutionRule::Enable);
+
+            preset_bundle->update_subscribed_presets(*app_config, bundle_presets, remote_metadata, ForwardCompatibilitySubstitutionRule::Enable, keep_scripts);
 
             preset_bundle->bundles.WriteUnlock();
             
@@ -7965,10 +7977,12 @@ int GUI_App::sync_bundle(std::string bundle_id, std::string version)
                     // if(!preset_bundle->bundles.pauseReads.load()) // check again if we can actually update so as to not block the main thread
                     // {
                     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << "ORCA : CallAfter from sync_bundle function actually updating subscribed presets";
-                    
+
+                    // Asked before taking the lock, which the dialog's event loop must not hold.
+                    const bool keep_scripts = keep_bundle_post_process_scripts(bundle_presets, remote_metadata);
                     preset_bundle->bundles.WriteLock();
-                    
-                    preset_bundle->update_subscribed_presets(*app_config, bundle_presets, remote_metadata, ForwardCompatibilitySubstitutionRule::Enable);
+
+                    preset_bundle->update_subscribed_presets(*app_config, bundle_presets, remote_metadata, ForwardCompatibilitySubstitutionRule::Enable, keep_scripts);
 
                     preset_bundle->bundles.WriteUnlock();
 
