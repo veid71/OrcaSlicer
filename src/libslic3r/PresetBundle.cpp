@@ -83,6 +83,7 @@
 #include <boost/uuid/uuid_io.hpp>
 #include <boost/format.hpp>
 #include <miniz/miniz.h>
+#include "miniz_extension.hpp"
 #include <tbb/blocked_range.h>
 #include <tbb/parallel_for.h>
 #include <tbb/task_group.h>
@@ -2127,6 +2128,24 @@ bool PresetBundle::apply_vendor_config(
 
 namespace {
 
+// The most a preset bundle entry may claim to unpack to, generous for bed models and textures. With the
+// compression ratio check of is_zip_entry_size_plausible(), it keeps a small zip from filling memory or disk.
+constexpr mz_uint64 MAX_BUNDLE_ENTRY_SIZE = mz_uint64(256) << 20;
+
+// The index of the bundle entry `name`, or -1 when it is missing or its size is not plausible.
+int locate_bundle_entry(mz_zip_archive &zip, const char *name)
+{
+    const int index = mz_zip_reader_locate_file(&zip, name, nullptr, MZ_ZIP_FLAG_CASE_SENSITIVE);
+    mz_zip_archive_file_stat stat;
+    if (index < 0 || !mz_zip_reader_file_stat(&zip, mz_uint(index), &stat))
+        return -1;
+    if (!is_zip_entry_size_plausible(stat, MAX_BUNDLE_ENTRY_SIZE)) {
+        BOOST_LOG_TRIVIAL(warning) << "Preset bundle entry is too large, skipping: " << name;
+        return -1;
+    }
+    return index;
+}
+
 // The two bed files a printer bundle can carry. Zip names are bed/<n>/<stem><ext>, never the source basename.
 struct BedAssetSlot {
     const char *option;
@@ -2275,7 +2294,8 @@ std::vector<PendingBedAsset> pending_bed_assets(const json &bundle_json, const f
 bool stage_bed_asset(mz_zip_archive &zip, PendingBedAsset &asset, const fs::path &temp_folder)
 {
     size_t size = 0;
-    void *buf = mz_zip_reader_extract_file_to_heap(&zip, asset.zip_name.c_str(), &size, MZ_ZIP_FLAG_CASE_SENSITIVE);
+    const int index = locate_bundle_entry(zip, asset.zip_name.c_str());
+    void *buf = index < 0 ? nullptr : mz_zip_reader_extract_to_heap(&zip, mz_uint(index), &size, 0);
     if (buf == nullptr) {
         BOOST_LOG_TRIVIAL(warning) << "Printer bundle asset is missing, skipping " << asset.option << ": " << asset.zip_name;
         return false;
@@ -2471,7 +2491,9 @@ PresetsConfigSubstitutions PresetBundle::import_presets(std::vector<std::string>
             bool has_bundle_structure = false;
             BundleMetadata metadata;
             fs::path metadata_path = temp_folder / BUNDLE_STRUCTURE_JSON_NAME;
-            status = mz_zip_reader_extract_file_to_file(&zip_archive, BUNDLE_STRUCTURE_JSON_NAME, metadata_path.string().c_str(), MZ_ZIP_FLAG_CASE_SENSITIVE);
+            const int structure_index = locate_bundle_entry(zip_archive, BUNDLE_STRUCTURE_JSON_NAME);
+            status = structure_index >= 0 &&
+                     mz_zip_reader_extract_to_file(&zip_archive, mz_uint(structure_index), metadata_path.string().c_str(), 0);
             if (status) {
                 if (metadata.load_from_json(metadata_path.string())) {
                     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " Found bundle_id: " << metadata.id << " from " << BUNDLE_STRUCTURE_JSON_NAME;
@@ -2550,6 +2572,10 @@ PresetsConfigSubstitutions PresetBundle::import_presets(std::vector<std::string>
                     if (BUNDLE_STRUCTURE_JSON_NAME == file_name) continue;
                     if (!is_path_within_root(file_name, temp_folder)) {
                         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << " zip entry escapes the temp directory, skipping: " << file_stat.m_filename;
+                        continue;
+                    }
+                    if (!is_zip_entry_size_plausible(file_stat, MAX_BUNDLE_ENTRY_SIZE)) {
+                        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << " zip entry is too large, skipping: " << file_stat.m_filename;
                         continue;
                     }
                     // create target file path
