@@ -11,6 +11,16 @@ same as upstream's.
 
 Nothing at the moment.
 
+## 2026-12-06: bug hunt, round 8
+
+Re-checked round 7 (clean) and reviewed the fork's wall and wave features on multi-material prints with a prime tower.
+
+- With brick layers on, the Type2 prime tower printed half a layer too high after a raised wall. The Qidi profiles use
+  the Type1 tower, which was already right. (af4d7252f)
+- Auto-save comments brought up to date. (15af23040)
+- Clean: wave overhangs across tool changes, continuous walls with different filaments, the mid-layer pause with a
+  prime tower, wipe into object with raised walls, and the Qidi Box tool change path.
+
 ## 2026-12-06: bug hunt, round 7
 
 Looked at all the fan and temperature features together, at sharing files with Bambu Studio and other slicers, and
