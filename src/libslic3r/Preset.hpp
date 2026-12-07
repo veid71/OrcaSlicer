@@ -521,6 +521,11 @@ std::string get_preset_bare_name(const std::string &canonical_name);
 // many jobs on one data dir.
 std::string user_presets_lock_path(bool read_only = false);
 
+// Called after Preset::save() wrote a user preset's file or Preset::remove_files() removed one, on the thread that did
+// it, which is not always the UI thread. Null (the default): nothing is called. The GUI's preset backup sets it.
+using UserPresetFilesChangedHook = void (*)();
+void set_user_preset_files_changed_hook(UserPresetFilesChangedHook hook);
+
 // Resolve an origin from a directory path when the caller passes Kind::Auto.
 PresetOrigin detect_origin_from_path(const boost::filesystem::path &path, const PresetOrigin &explicit_origin = PresetOrigin());
 

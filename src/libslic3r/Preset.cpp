@@ -7,6 +7,7 @@
 #include <boost/algorithm/string/trim.hpp>
 #include <boost/algorithm/string/erase.hpp>
 #include <boost/algorithm/string/case_conv.hpp>
+#include <atomic>
 #include <cassert>
 #include <string>
 #include <cstddef>
@@ -147,6 +148,19 @@ std::string user_presets_lock_path(bool read_only)
 {
     return read_only || data_dir().empty() ? std::string() : (fs::path(data_dir()) / (PRESET_USER_DIR ".lock")).string();
 }
+
+namespace {
+// Set on the UI thread while the preset sync thread may be saving, hence atomic.
+std::atomic<UserPresetFilesChangedHook> user_preset_files_changed_hook{nullptr};
+
+void notify_user_preset_files_changed()
+{
+    if (const UserPresetFilesChangedHook hook = user_preset_files_changed_hook.load())
+        hook();
+}
+} // namespace
+
+void set_user_preset_files_changed_hook(UserPresetFilesChangedHook hook) { user_preset_files_changed_hook.store(hook); }
 
 // Removes a preset file the scan could not load, and its .info, under the lock.
 // The scan passes read_only when it could not take the lock, since the file may
@@ -837,6 +851,8 @@ void Preset::remove_files(bool cloud_already_deleted)
             boost::nowide::remove(idx_path.string().c_str());
         }
     }
+    if (this->is_user())
+        notify_user_preset_files_changed();
 }
 
 //BBS: add logic for only difference save
@@ -932,6 +948,8 @@ bool Preset::save(DynamicPrintConfig* parent_config)
         idx_file.replace_extension(".info");
         this->save_info(idx_file.string());
     }
+    if (this->is_user())
+        notify_user_preset_files_changed();
     return true;
 }
 
