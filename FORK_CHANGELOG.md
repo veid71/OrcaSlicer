@@ -37,7 +37,7 @@ Reviewed everything added since round 9. Fixed:
   kept the old filament's height for the rest of the first layer. Both fixed. The setup script also checks for the
   Windows SDK before skipping the Visual Studio install, and explains a broken folder.
 
-- **Second re-check** (see the next commit): with different offsets on the two filaments, the default-tower fix above
+- **Second re-check** (db7e53f0f): with different offsets on the two filaments, the default-tower fix above
   could lower the nozzle onto the part before the travel to a Bambu-style tower, and move it down into the fresh
   purge after either tower. Bambu-style towers now purge at the current height (the new filament moves to its own
   height right after the tower), and after a Type 2 tower the nozzle stays at the new filament's height.
