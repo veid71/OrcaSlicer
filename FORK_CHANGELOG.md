@@ -11,6 +11,34 @@ same as upstream's.
 
 Nothing at the moment.
 
+## 2026-12-07: seven more features
+
+- **Print time learned from your prints.** From successful prints in the print log (Orca's estimate vs. the real
+  printing time, per printer preset, at least 3 prints, outliers dropped), the G-code preview adds a line under the
+  total time: "Estimated from your prints: 2h14m (12 prints)". Orca's own estimate and the G-code are unchanged.
+  Preference "Correct the print time from my print log", on by default. (12497a6b1)
+- **Use these settings** (File > Print Log): reapplies the printer, process and filament presets and the changed
+  settings a logged print was sliced with, after asking. Missing presets are reported and skipped; the model is not
+  touched. (9187c0a0a)
+- **Print log summary** (Summary tab): success rate overall and per filament and process preset, top failure
+  reasons, filament used per month, and how far off the time estimates are per printer. (37c0b6eeb)
+- **Keep my printer** when opening a project from another printer (e.g. a Bambu Studio 3MF): a dialog offers "Open
+  as project", "Keep my printer, bring in the models with their plates, settings and colors" or "Geometry only",
+  with "Remember my choice" (Preferences > Files > "Project from another printer"). Keeping your printer brings in the
+  models, plates, object settings and painted colours, drops settings your printer can't use (with a notice), and
+  opens the file as a new unsaved project. Same-printer files open as before. (4799a2a4c)
+- **First layer Z offset per filament** (Filament > First layer, Advanced): raises (or lowers) the nozzle on the
+  first layer only for that filament, on top of the printer's Z offset; 0 by default, which changes nothing.
+  (5a4cad8fe)
+- **Automatic preset backup** (Preferences > Files > Preset backup, off by default): zips your own printer, filament
+  and process presets to a folder you choose (a NAS share works) 10 s after you save or delete one, keeps the last N,
+  and has "Back up now". Restore with File > Import > Import Configs. (cab8b2bad)
+- **Profile changes after an update:** when a new release or the profile updater changes system presets you use,
+  a notification offers "Show changes" with each changed value (old -> new) and whether your own preset overrides it.
+  The first run only records a baseline. (13da7000c)
+- **X-Max 3 layer numbers:** the X-Max 3 G-code tells Klipper the total and current layer (`SET_PRINT_STATS_INFO`),
+  so the Device tab, Fluidd and Mainsail show which layer is printing. Qidi profiles 02.04.00.25. (922db03d8)
+
 ## 2026-12-07: print monitor additions and print result prompt
 
 - **Device tab** (Moonraker/Klipper printers): shows the **chamber temperature** (and its target when the chamber is
