@@ -1149,13 +1149,12 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
 
 
         double current_z = gcodegen.writer().get_position().z();
-        if (z == -1.) { // in case no specific z was provided, print at current_z pos
+        // Orca: with no specific z the tower prints at the outgoing filament's first layer Z offset, as moving to the
+        // incoming one's here, before the travel to the tower, would lower the nozzle onto the part where it is lower.
+        // The incoming filament moves to its own height at the first travel after the tower.
+        if (z == -1.) // in case no specific z was provided, print at current_z pos
             z = current_z;
-            // Orca: on the first layer the current height holds the outgoing filament's first layer Z offset; the tower
-            // purges the incoming filament at its own.
-            if (new_filament_id != -1)
-                z += gcodegen.first_layer_filament_z_offset(unsigned(new_filament_id)) - gcodegen.m_first_layer_filament_z_offset;
-        } else // Orca: on the first layer the tower is raised by the first layer Z offset of the filament it purges, as the layer is.
+        else // Orca: on the first layer the tower is raised by the first layer Z offset of the filament it purges, as the layer is.
             z += new_filament_id != -1 ? gcodegen.first_layer_filament_z_offset(unsigned(new_filament_id)) :
                                          gcodegen.m_first_layer_filament_z_offset;
         // Orca: wipe_tower_no_sparse_layers crash guard. With sparse layers skipped the tower is
@@ -1718,6 +1717,8 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         gcode += gcodegen.writer().unlift(); // Make sure there is no z-hop (in most cases, there isn't).
 
         double current_z = gcodegen.writer().get_position().z();
+        // Where the nozzle goes back to after the tower: the layer's height for the incoming filament
+        double back_z = current_z;
 
         if (z == -1.) { // in case no specific z was provided, print at current_z pos
             z = current_z;
@@ -1728,8 +1729,13 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
                 z = gcodegen.m_nominal_z;
             // Orca: on the first layer the current height holds the outgoing filament's first layer Z offset; the tower
             // purges the incoming filament at its own.
-            if (new_extruder_id != -1)
-                z += gcodegen.first_layer_filament_z_offset(unsigned(new_extruder_id)) - gcodegen.m_first_layer_filament_z_offset;
+            // The descent to it waits for the travel to the tower (will_go_down below), and the nozzle stays there after
+            // it, as the layer moves with the filament.
+            if (new_extruder_id != -1) {
+                const double delta = gcodegen.first_layer_filament_z_offset(unsigned(new_extruder_id)) - gcodegen.m_first_layer_filament_z_offset;
+                z += delta;
+                back_z += delta;
+            }
         } else {
             // Orca: on the first layer the tower is raised by the first layer Z offset of the filament it purges, as the layer is.
             z += new_extruder_id != -1 ? gcodegen.first_layer_filament_z_offset(unsigned(new_extruder_id)) :
@@ -1990,9 +1996,9 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         // A phony move to the end position at the wipe tower.
         gcodegen.writer().travel_to_xy((end_pos + plate_origin_2d).cast<double>());
         gcodegen.set_last_pos(wipe_tower_point_to_object_point(gcodegen, end_pos + plate_origin_2d));
-        if (!is_approx(z, current_z)) {
+        if (!is_approx(z, back_z)) {
             gcode += gcodegen.writer().retract();
-            gcode += gcodegen.writer().travel_to_z(current_z, "Travel back up to the topmost object layer.");
+            gcode += gcodegen.writer().travel_to_z(back_z, "Travel back up to the topmost object layer.");
             gcode += gcodegen.writer().unretract();
         }
 
