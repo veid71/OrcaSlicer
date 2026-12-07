@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <ctime>
+#include <functional>
 #include <iterator>
 #include <optional>
 #include <set>
@@ -265,6 +266,22 @@ std::vector<SettingChange> SliceHistory::changed_settings(const SliceRecord &fro
     return out;
 }
 
+void reload_restored_presets(const std::function<void(PresetBundle &)>       &set_filaments,
+                             const std::function<void(DynamicPrintConfig &)> &set_project_config)
+{
+    PresetBundle *presets = wxGetApp().preset_bundle;
+    Plater       *plater  = wxGetApp().plater();
+    if (presets == nullptr || plater == nullptr)
+        return;
+    presets->update_compatible(PresetSelectCompatibleType::Never);
+    presets->update_multi_material_filament_presets();
+    set_filaments(*presets);
+    wxGetApp().load_current_presets(false, false);
+    // Switching printers re-derives some project settings, so these go back last (as in G-code preview rollback).
+    set_project_config(presets->project_config);
+    plater->sidebar().update_presets(Preset::TYPE_PRINTER);
+}
+
 bool restore_slice_settings(const SliceRecord &record, std::vector<std::string> &problems)
 {
     Plater       *plater  = wxGetApp().plater();
@@ -289,13 +306,8 @@ bool restore_slice_settings(const SliceRecord &record, std::vector<std::string> 
     restore(presets->printers, snap.printers);
     restore(presets->prints, snap.prints);
     restore(presets->filaments, snap.filaments);
-    presets->update_compatible(PresetSelectCompatibleType::Never);
-    presets->update_multi_material_filament_presets();
-    presets->filament_presets = snap.filament_presets;
-    wxGetApp().load_current_presets(false, false);
-    // Switching printers re-derives some project settings, so these go back last (as in G-code preview rollback).
-    presets->project_config = snap.project_config;
-    plater->sidebar().update_presets(Preset::TYPE_PRINTER);
+    reload_restored_presets([&snap](PresetBundle &bundle) { bundle.filament_presets = snap.filament_presets; },
+                            [&snap](DynamicPrintConfig &project_config) { project_config = snap.project_config; });
 
     ObjectList *obj_list = wxGetApp().obj_list();
     size_t      missing  = 0;

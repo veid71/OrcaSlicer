@@ -5,7 +5,10 @@
 #include <ctime>
 #include <exception>
 #include <functional>
+#include <iterator>
+#include <map>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -20,11 +23,15 @@
 #include <nlohmann/json.hpp>
 #include <imgui/imgui.h>
 
+#include <wx/dataview.h>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
 #include <wx/textctrl.h>
+#include <wx/variant.h>
+#include <wx/vector.h>
 
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/Config.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -35,6 +42,7 @@
 
 #include "DeviceCore/DevManager.h"
 #include "DeviceManager.hpp"
+#include "ExtraRenderers.hpp"
 #include "GUI.hpp"
 #include "GUI_App.hpp"
 #include "GUI_Utils.hpp"
@@ -45,6 +53,8 @@
 #include "NotificationManager.hpp"
 #include "PartPlate.hpp"
 #include "Plater.hpp"
+#include "SliceHistory.hpp"
+#include "Widgets/Button.hpp"
 #include "Widgets/ComboBox.hpp"
 #include "Widgets/DialogButtons.hpp"
 #include "Widgets/Label.hpp"
@@ -448,10 +458,10 @@ void prompt_print_result(const MoonrakerPrintEnd &end)
     notifications->push_print_result_notification(text, _u8L("It failed"), failed, _u8L("It worked"), worked);
 }
 
-std::string format_entry(const json &e)
+// When `e` was logged, as "2026-12-07 14:30", or empty
+std::string when_text(const json &e)
 {
-    std::string text;
-    char        when[32] = "";
+    char when[32] = "";
     if (e.contains("time") && e["time"].is_number()) {
         const std::time_t t = e["time"].get<std::time_t>();
         std::tm           tm_local{};
@@ -462,7 +472,12 @@ std::string format_entry(const json &e)
 #endif
         std::strftime(when, sizeof(when), "%Y-%m-%d %H:%M", &tm_local);
     }
-    text += std::string(when) + "  " + kind_label(e.value("result", std::string("other")));
+    return when;
+}
+
+std::string format_entry(const json &e)
+{
+    std::string text = when_text(e) + "  " + kind_label(e.value("result", std::string("other")));
     // A result logged when a printer ended a print has no project unless the plate sent as its file was found
     if (e.contains("project"))
         text += "  -  " + e.value("project", std::string()) + ", " + format(_u8L("plate %1%"), e.value("plate", 1));
@@ -511,6 +526,208 @@ std::string format_entry(const json &e)
     return text;
 }
 
+std::string string_value(const json &e, const char *key)
+{
+    const auto it = e.find(key);
+    return it != e.end() && it->is_string() ? it->get<std::string>() : std::string();
+}
+
+// Whether `e` records the presets its print was sliced with
+bool has_settings(const json &e)
+{
+    if (!e.is_object())
+        return false;
+    const auto filament = e.find("filament");
+    return !string_value(e, "printer").empty() || !string_value(e, "process").empty() ||
+           (filament != e.end() && filament->is_array() && !filament->empty());
+}
+
+// The print of an entry as the list shows it: its project and plate, or the file the printer printed
+std::string print_text(const json &e)
+{
+    if (e.contains("project"))
+        // TRN In the print log's list. %1% is a project name, %2% a plate number.
+        return format(_u8L("%1%, plate %2%"), string_value(e, "project"), e.value("plate", 1));
+    return file_name_of(string_value(e, "file"));
+}
+
+// Settings that name or link presets rather than decide how a plate prints
+bool is_preset_bookkeeping(const std::string &key)
+{
+    static const std::set<std::string> keys{"inherits", "inherits_group", "different_settings_to_system", "compatible_printers",
+                                            "compatible_printers_condition", "compatible_printers_condition_cummulative",
+                                            "compatible_prints", "compatible_prints_condition", "print_settings_id",
+                                            "filament_settings_id", "printer_settings_id", "setting_id", "filament_ids", "name", "from",
+                                            "version"};
+    return keys.count(key) > 0;
+}
+
+// Sets `option` to `value` as the log serialized it. With `first_only`, a vector takes the value the log has for the
+// first filament in each of its items, as a filament preset holds one value where the log has one per filament.
+bool set_logged_value(ConfigOption &option, const std::string &value, bool first_only)
+{
+    try {
+        std::unique_ptr<ConfigOption> logged(option.clone());
+        if (!logged->deserialize(value))
+            return false;
+        if (first_only && option.is_vector() && logged->is_vector()) {
+            auto &values = static_cast<ConfigOptionVectorBase &>(option);
+            if (static_cast<const ConfigOptionVectorBase &>(*logged).empty())
+                return false;
+            for (size_t idx = 0; idx < values.size(); ++idx)
+                values.set_at(logged.get(), idx, 0);
+        } else
+            option.set(logged.get());
+        return true;
+    } catch (const std::exception &) {
+        return false;
+    }
+}
+
+// Selects the presets `entry` was sliced with and sets the settings it records as changed from their system presets,
+// as restoring a slice from the slice history does. The model and the object settings are left as they are. Presets
+// that no longer exist are reported and left out, with their settings.
+void use_logged_settings(const json &entry)
+{
+    Plater       *plater  = wxGetApp().plater();
+    PresetBundle *presets = wxGetApp().preset_bundle;
+    if (plater == nullptr || presets == nullptr || !has_settings(entry))
+        return;
+    plater->take_snapshot(_u8L("Use the settings of a logged print"));
+
+    std::vector<std::string> problems;
+    std::set<std::string>    missing;
+    auto report_missing = [&problems, &missing](const std::string &name) {
+        if (missing.insert(name).second)
+            problems.push_back(format(_u8L("The preset \"%1%\" no longer exists, so its settings were not used."), name));
+    };
+    // Selects the saved preset `name`, dropping its unsaved changes; false when there is none
+    auto select = [&report_missing](PresetCollection &collection, const std::string &name) {
+        if (name.empty())
+            return false;
+        if (collection.find_preset(name, false) == nullptr) {
+            report_missing(name);
+            return false;
+        }
+        collection.select_preset_by_name(name, true);
+        collection.get_edited_preset().config = collection.get_selected_preset().config;
+        return true;
+    };
+    std::vector<std::string> filaments;
+    if (const auto it = entry.find("filament"); it != entry.end() && it->is_array())
+        for (const json &name : *it)
+            filaments.push_back(name.is_string() ? name.get<std::string>() : std::string());
+    const bool printer_ok  = select(presets->printers, string_value(entry, "printer"));
+    const bool process_ok  = select(presets->prints, string_value(entry, "process"));
+    const bool filament_ok = !filaments.empty() && select(presets->filaments, filaments.front());
+    for (const std::string &name : filaments)
+        if (!name.empty() && presets->filaments.find_preset(name, false) == nullptr)
+            report_missing(name);
+
+    // The log keeps the full config's values; each goes to the preset that holds it, or to the project
+    size_t                             skipped         = 0;
+    bool                               filament_values = false;
+    std::map<std::string, std::string> project_values;
+    if (const auto changed = entry.find("changed_settings"); changed != entry.end() && changed->is_object())
+        for (auto it = changed->begin(); it != changed->end(); ++it) {
+            const std::string &key = it.key();
+            if (is_preset_bookkeeping(key))
+                continue;
+            if (!it.value().is_string()) {
+                ++skipped;
+                continue;
+            }
+            const std::string   value    = it.value().get<std::string>();
+            DynamicPrintConfig *config   = nullptr;
+            bool                usable   = false;
+            bool                filament = false;
+            if (DynamicPrintConfig &c = presets->printers.get_edited_preset().config; c.has(key)) {
+                config = &c;
+                usable = printer_ok;
+            } else if (DynamicPrintConfig &c = presets->prints.get_edited_preset().config; c.has(key)) {
+                config = &c;
+                usable = process_ok;
+            } else if (DynamicPrintConfig &c = presets->filaments.get_edited_preset().config; c.has(key)) {
+                config   = &c;
+                usable   = filament_ok;
+                filament = true;
+            } else if (presets->project_config.has(key)) {
+                project_values[key] = value;
+                continue;
+            } else {
+                ++skipped;
+                continue;
+            }
+            // The settings of a missing preset were reported with it
+            if (!usable)
+                continue;
+            if (set_logged_value(*config->option(key), value, filament))
+                filament_values |= filament;
+            else
+                ++skipped;
+        }
+    presets->printers.update_dirty();
+    presets->prints.update_dirty();
+    presets->filaments.update_dirty();
+
+    bool other_filament_count = false;
+    reload_restored_presets(
+        [&filaments, &other_filament_count](PresetBundle &bundle) {
+            other_filament_count = !filaments.empty() && filaments.size() != bundle.filament_presets.size();
+            for (size_t idx = 0; idx < filaments.size() && idx < bundle.filament_presets.size(); ++idx)
+                if (bundle.filaments.find_preset(filaments[idx], false) != nullptr)
+                    bundle.filament_presets[idx] = filaments[idx];
+        },
+        [&project_values, &skipped, &other_filament_count](DynamicPrintConfig &project_config) {
+            for (const auto &[key, value] : project_values) {
+                ConfigOption *option = project_config.option(key);
+                // A project's per-filament values only fit a project with the print's number of filaments
+                if (option == nullptr || (other_filament_count && option->is_vector()) || !set_logged_value(*option, value, false))
+                    ++skipped;
+            }
+        });
+
+    if (other_filament_count)
+        problems.push_back(_u8L("The print used a different number of filaments than the project has, so only the filaments both have were set."));
+    if (filament_values && std::set<std::string>(filaments.begin(), filaments.end()).size() > 1)
+        problems.push_back(_u8L("The filament settings changed from their presets were applied to the preset of the first filament only."));
+    if (skipped > 0)
+        problems.push_back(into_u8(format_wxstr(_L_PLURAL("%1% setting could not be applied, so it was skipped.",
+                                                          "%1% settings could not be applied, so they were skipped.", skipped),
+                                                skipped)));
+
+    plater->update_project_dirty_from_presets();
+    plater->update();
+    if (!problems.empty()) {
+        std::string text;
+        for (const std::string &problem : problems)
+            text += problem + "\n";
+        MessageDialog(wxGetApp().mainframe, from_u8(text), _L("Use These Settings"), wxOK | wxICON_WARNING).ShowModal();
+    }
+}
+
+// A list of rows of text, with columns of the given labels and widths (in DIP)
+wxDataViewListCtrl *create_list(wxWindow *parent, const std::vector<std::pair<wxString, int>> &columns)
+{
+    auto *list = new wxDataViewListCtrl(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxDV_SINGLE | wxDV_ROW_LINES);
+    for (const auto &[label, width] : columns) {
+#ifdef _WIN32
+        // Draws the selected row readable in dark mode, as in PrintHostQueueDialog
+        list->AppendColumn(new wxDataViewColumn(label, new TextRenderer(), list->GetColumnCount(), parent->FromDIP(width), wxALIGN_LEFT,
+                                                wxDATAVIEW_COL_RESIZABLE));
+#else
+        list->AppendTextColumn(label, wxDATAVIEW_CELL_INERT, parent->FromDIP(width), wxALIGN_LEFT, wxDATAVIEW_COL_RESIZABLE);
+#endif
+    }
+    return list;
+}
+
+void rescale_list(wxDataViewListCtrl *list, const std::vector<int> &widths)
+{
+    for (size_t idx = 0; idx < widths.size() && idx < list->GetColumnCount(); ++idx)
+        list->GetColumn(unsigned(idx))->SetWidth(list->GetParent()->FromDIP(widths[idx]));
+}
+
 class PrintLogDialog : public DPIDialog
 {
 public:
@@ -525,45 +742,125 @@ public:
         auto *where = new wxStaticText(this, wxID_ANY, format_wxstr(_L("Saved in %1%"), from_path(log_path())));
         sizer->Add(where, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(10));
 
-        json        log;
-        std::string text;
-        if (!load_log(log))
-            text = _u8L("The print log could not be read.") + "\n\n";
-        for (auto it = log.rbegin(); it != log.rend(); ++it) {
-            if (!it->is_object())
-                continue;
-            try {
-                text += format_entry(*it) + "\n\n";
-            } catch (const std::exception &) {
-                // An entry edited by hand or written with a NaN (stored as null) is skipped, not fatal.
-                text += _u8L("(An entry of the log could not be read.)") + "\n\n";
-            }
-        }
-        if (text.empty())
-            text = _u8L("Nothing logged yet. Use \"Log print result\" in the preview after a print.");
-        m_text = new wxTextCtrl(this, wxID_ANY, from_u8(text), wxDefaultPosition, wxSize(FromDIP(640), FromDIP(420)),
-                                wxTE_MULTILINE | wxTE_READONLY | wxTE_DONTWRAP);
-        sizer->Add(m_text, 1, wxEXPAND | wxALL, FromDIP(10));
+        json       log;
+        const bool readable = load_log(log);
+        for (auto it = log.rbegin(); it != log.rend(); ++it)
+            if (it->is_object())
+                m_entries.push_back(*it);
 
-        auto *btns = new DialogButtons(this, {"OK"});
+        auto *prints = new wxBoxSizer(wxHORIZONTAL);
+        m_list       = create_list(this, {{_L("Logged"), kListWidths[0]}, {_L("Result"), kListWidths[1]}, {_L("Print"), kListWidths[2]}});
+        m_list->SetMinSize(wxSize(FromDIP(kListWidth), FromDIP(kHeight)));
+        for (const json &e : m_entries) {
+            wxString when, result, print;
+            try {
+                when   = from_u8(when_text(e));
+                result = from_u8(kind_label(e.value("result", std::string("other"))));
+                print  = from_u8(print_text(e));
+            } catch (const std::exception &) {
+                // An entry edited by hand (a value of the wrong type) is listed, not fatal
+                print = _L("(An entry of the log could not be read.)");
+            }
+            wxVector<wxVariant> row;
+            row.push_back(wxVariant(when));
+            row.push_back(wxVariant(result));
+            row.push_back(wxVariant(print));
+            m_list->AppendItem(row);
+        }
+        prints->Add(m_list, 0, wxEXPAND | wxRIGHT, FromDIP(10));
+        m_text = new wxTextCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(kTextWidth), FromDIP(kHeight)),
+                                wxTE_MULTILINE | wxTE_READONLY | wxTE_DONTWRAP);
+        prints->Add(m_text, 1, wxEXPAND);
+        sizer->Add(prints, 1, wxEXPAND | wxALL, FromDIP(10));
+
+        auto *btns = new DialogButtons(this, {L("Use these settings"), "OK"}, "", 1 /*left_aligned*/);
+        m_use      = btns->GetFIRST();
+        m_use->SetToolTip(_L("Select the presets this print was sliced with and set the settings it changed from them, as it printed. "
+                             "The model is not changed."));
+        m_use->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { on_use(); });
         btns->GetOK()->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { EndModal(wxID_OK); });
         sizer->Add(btns, 0, wxEXPAND);
+
+        m_list->Bind(wxEVT_DATAVIEW_SELECTION_CHANGED, [this](wxDataViewEvent &) { show_selected(); });
+        if (!m_entries.empty())
+            m_list->SelectRow(0);
+        if (!readable)
+            m_text->SetValue(_L("The print log could not be read."));
+        else if (m_entries.empty())
+            m_text->SetValue(_L("Nothing logged yet. Use \"Log print result\" in the preview after a print."));
+        else
+            show_selected();
 
         SetSizerAndFit(sizer);
         CenterOnParent();
         wxGetApp().UpdateDlgDarkUI(this);
+        wxGetApp().UpdateDVCDarkUI(m_list);
     }
+
+    // The entry whose settings the user chose to use, or null
+    const json &entry_to_use() const { return m_entry_to_use; }
 
 protected:
     void on_dpi_changed(const wxRect &) override
     {
-        m_text->SetMinSize(wxSize(FromDIP(640), FromDIP(420)));
+        m_list->SetMinSize(wxSize(FromDIP(kListWidth), FromDIP(kHeight)));
+        rescale_list(m_list, std::vector<int>(std::begin(kListWidths), std::end(kListWidths)));
+        m_text->SetMinSize(wxSize(FromDIP(kTextWidth), FromDIP(kHeight)));
         GetSizer()->SetSizeHints(this);
         Refresh();
     }
 
+    void on_sys_color_changed() override
+    {
+        wxGetApp().UpdateDlgDarkUI(this);
+        wxGetApp().UpdateDVCDarkUI(m_list);
+    }
+
 private:
-    wxTextCtrl *m_text{nullptr};
+    static constexpr int kListWidths[3] = {130, 150, 200};
+    static constexpr int kListWidth     = 490;
+    static constexpr int kTextWidth     = 520;
+    static constexpr int kHeight        = 420;
+
+    const json *selected() const
+    {
+        const int row = m_list->GetSelectedRow();
+        return row >= 0 && size_t(row) < m_entries.size() ? &m_entries[size_t(row)] : nullptr;
+    }
+
+    void show_selected()
+    {
+        const json *e = selected();
+        m_use->Enable(e != nullptr && has_settings(*e));
+        if (e == nullptr)
+            return;
+        try {
+            m_text->SetValue(from_u8(format_entry(*e)));
+        } catch (const std::exception &) {
+            // An entry edited by hand or written with a NaN (stored as null) is shown as unreadable, not fatal.
+            m_text->SetValue(_L("(An entry of the log could not be read.)"));
+        }
+    }
+
+    void on_use()
+    {
+        const json *e = selected();
+        if (e == nullptr || !has_settings(*e))
+            return;
+        MessageDialog dlg(this, _L("Replace the current settings with the ones this print used? Unsaved changes to your presets will be overwritten."),
+                          _L("Use These Settings"), wxYES_NO | wxICON_QUESTION);
+        if (dlg.ShowModal() != wxID_YES)
+            return;
+        // Applied once the log is closed, so the tabs and the sidebar reload under no modal dialog
+        m_entry_to_use = *e;
+        EndModal(wxID_OK);
+    }
+
+    std::vector<json>   m_entries; // Newest first, as the list shows them
+    json                m_entry_to_use;
+    wxDataViewListCtrl *m_list{nullptr};
+    wxTextCtrl         *m_text{nullptr};
+    Button             *m_use{nullptr};
 };
 
 } // namespace
@@ -625,8 +922,14 @@ void render_print_time_correction(ImGuiWrapper &imgui, float window_padding, dou
 
 void show_print_log()
 {
-    PrintLogDialog dlg;
-    dlg.ShowModal();
+    json entry;
+    {
+        PrintLogDialog dlg;
+        dlg.ShowModal();
+        entry = dlg.entry_to_use();
+    }
+    if (!entry.is_null())
+        use_logged_settings(entry);
 }
 
 std::string sent_print_key(const std::string &file_name)

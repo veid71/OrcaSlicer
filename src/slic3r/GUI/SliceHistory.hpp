@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <ctime>
 #include <deque>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -131,6 +132,12 @@ private:
     uint64_t                m_next_seq{1};
     std::optional<SliceRecord> m_before_restore;
 };
+
+// After presets were selected and edited in the preset bundle to put settings back, brings the rest of the app in
+// line: `set_filaments` sets the filament presets once the printer's filament slots are known, the tabs and the
+// sidebar reload, and `set_project_config` edits the project config last, as switching printers re-derives some of it.
+void reload_restored_presets(const std::function<void(PresetBundle &)>       &set_filaments,
+                             const std::function<void(DynamicPrintConfig &)> &set_project_config);
 
 // Puts the settings of a recorded slice back into the presets, the sidebar and the objects.
 // Objects deleted since the slice are skipped, and presets deleted since leave that part as it is;
