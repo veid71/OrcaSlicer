@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <ctime>
+#include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -141,7 +144,90 @@ PrintTimeCorrection print_time_correction(const json &log, const std::string &pr
         if (estimate > 0. && real > 0.)
             pts.emplace_back(estimate, real);
     }
-    return fit_print_time_correction(pts);
+    PrintTimeCorrection out = fit_print_time_correction(pts);
+    out.usable              = pts.size();
+    return out;
+}
+
+namespace {
+
+// The month `t` falls in, in local time, as "2026-12"
+std::string month_of(std::time_t t)
+{
+    std::tm tm_local{};
+#ifdef _WIN32
+    localtime_s(&tm_local, &t);
+#else
+    localtime_r(&t, &tm_local);
+#endif
+    char month[16];
+    std::strftime(month, sizeof(month), "%Y-%m", &tm_local);
+    return month;
+}
+
+std::vector<std::pair<std::string, PrintLogCount>> most_printed_first(const std::map<std::string, PrintLogCount> &counts)
+{
+    std::vector<std::pair<std::string, PrintLogCount>> out(counts.begin(), counts.end());
+    // Stable on the map's name order, so equal counts stay sorted by name
+    std::stable_sort(out.begin(), out.end(), [](const auto &l, const auto &r) { return l.second.prints > r.second.prints; });
+    return out;
+}
+
+} // namespace
+
+PrintLogSummary summarize_print_log(const json &log, size_t max_failure_reasons)
+{
+    PrintLogSummary                      summary;
+    std::map<std::string, PrintLogCount> filaments, processes;
+    std::map<std::string, size_t>        failures;
+    std::map<std::string, double>        months;
+    std::set<std::string>                printers;
+    if (!log.is_array())
+        return summary;
+    for (const json &entry : log) {
+        if (!entry.is_object())
+            continue;
+        const std::string result = string_of(entry, "result");
+        if (result.empty())
+            continue;
+        const bool success = result == "success";
+        auto       count   = [success](PrintLogCount &c) {
+            ++c.prints;
+            if (success)
+                ++c.successes;
+        };
+        count(summary.total);
+        if (!success)
+            ++failures[result];
+        if (const std::string process = string_of(entry, "process"); !process.empty())
+            count(processes[process]);
+        if (const auto it = entry.find("filament"); it != entry.end() && it->is_array()) {
+            std::set<std::string> names;
+            for (const json &name : *it)
+                if (name.is_string() && !name.get<std::string>().empty())
+                    names.insert(name.get<std::string>());
+            for (const std::string &name : names)
+                count(filaments[name]);
+        }
+        const double weight = number_of(entry, "weight_g");
+        const double time   = number_of(entry, "time");
+        if (weight > 0. && time > 0.)
+            months[month_of(static_cast<std::time_t>(time))] += weight;
+        if (const std::string printer = string_of(entry, "printer"); !printer.empty())
+            printers.insert(printer);
+    }
+
+    summary.by_filament = most_printed_first(filaments);
+    summary.by_process  = most_printed_first(processes);
+    summary.failure_reasons.assign(failures.begin(), failures.end());
+    std::stable_sort(summary.failure_reasons.begin(), summary.failure_reasons.end(),
+                     [](const auto &l, const auto &r) { return l.second > r.second; });
+    if (summary.failure_reasons.size() > max_failure_reasons)
+        summary.failure_reasons.resize(max_failure_reasons);
+    summary.filament_g_by_month.assign(months.begin(), months.end());
+    for (const std::string &printer : printers)
+        summary.time_corrections.emplace_back(printer, print_time_correction(log, printer));
+    return summary;
 }
 
 } // namespace Slic3r

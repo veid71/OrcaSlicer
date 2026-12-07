@@ -25,6 +25,9 @@ struct PrintTimeCorrection
 {
     // The number of prints the correction was fitted to, 0 when there is no correction.
     size_t prints{0};
+    // The number of prints it could be fitted to (print_time_correction() only): with at least
+    // kMinPrintsForTimeCorrection of them and no correction, the prints vary too much to correct.
+    size_t usable{0};
     double a{1.};
     double b{0.};
     // How much longer (positive) or shorter the prints took than estimated, as a fraction, at their average
@@ -50,5 +53,32 @@ double print_log_real_time(const nlohmann::json &entry);
 // The correction for the prints of `printer_preset` in `log`: successful prints the printer completed that record
 // both the estimate and the real time.
 PrintTimeCorrection print_time_correction(const nlohmann::json &log, const std::string &printer_preset);
+
+// How many of a group of logged prints there were and how many printed fine.
+struct PrintLogCount
+{
+    size_t prints{0};
+    size_t successes{0};
+
+    double success_rate() const { return prints > 0 ? double(successes) / double(prints) : 0.; }
+};
+
+// What the print log adds up to. Entries without a "result" are not prints and are left out.
+struct PrintLogSummary
+{
+    PrintLogCount total;
+    // By preset name, most printed first (then by name). A print with several filaments counts once for each preset.
+    std::vector<std::pair<std::string, PrintLogCount>> by_filament;
+    std::vector<std::pair<std::string, PrintLogCount>> by_process;
+    // The ids of the most common kinds of failure with their counts, most common first.
+    std::vector<std::pair<std::string, size_t>> failure_reasons;
+    // The sliced filament weight of the logged prints, failed ones included, by the month ("2026-12", local time) they
+    // were logged in, oldest first. Only prints linked to a slice record a weight.
+    std::vector<std::pair<std::string, double>> filament_g_by_month;
+    // The print time correction of each printer preset with logged prints, by name.
+    std::vector<std::pair<std::string, PrintTimeCorrection>> time_corrections;
+};
+
+PrintLogSummary summarize_print_log(const nlohmann::json &log, size_t max_failure_reasons = 5);
 
 } // namespace Slic3r

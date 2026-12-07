@@ -1,11 +1,11 @@
 #include "PrintLog.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <ctime>
 #include <exception>
 #include <functional>
-#include <iterator>
 #include <map>
 #include <memory>
 #include <set>
@@ -23,10 +23,14 @@
 #include <nlohmann/json.hpp>
 #include <imgui/imgui.h>
 
+#include <wx/colour.h>
 #include <wx/dataview.h>
+#include <wx/panel.h>
+#include <wx/simplebook.h>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
 #include <wx/textctrl.h>
+#include <wx/treebase.h>
 #include <wx/variant.h>
 #include <wx/vector.h>
 
@@ -58,6 +62,8 @@
 #include "Widgets/ComboBox.hpp"
 #include "Widgets/DialogButtons.hpp"
 #include "Widgets/Label.hpp"
+#include "Widgets/StateColor.hpp"
+#include "Widgets/TabCtrl.hpp"
 #include "format.hpp"
 
 namespace Slic3r { namespace GUI {
@@ -706,28 +712,6 @@ void use_logged_settings(const json &entry)
     }
 }
 
-// A list of rows of text, with columns of the given labels and widths (in DIP)
-wxDataViewListCtrl *create_list(wxWindow *parent, const std::vector<std::pair<wxString, int>> &columns)
-{
-    auto *list = new wxDataViewListCtrl(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxDV_SINGLE | wxDV_ROW_LINES);
-    for (const auto &[label, width] : columns) {
-#ifdef _WIN32
-        // Draws the selected row readable in dark mode, as in PrintHostQueueDialog
-        list->AppendColumn(new wxDataViewColumn(label, new TextRenderer(), list->GetColumnCount(), parent->FromDIP(width), wxALIGN_LEFT,
-                                                wxDATAVIEW_COL_RESIZABLE));
-#else
-        list->AppendTextColumn(label, wxDATAVIEW_CELL_INERT, parent->FromDIP(width), wxALIGN_LEFT, wxDATAVIEW_COL_RESIZABLE);
-#endif
-    }
-    return list;
-}
-
-void rescale_list(wxDataViewListCtrl *list, const std::vector<int> &widths)
-{
-    for (size_t idx = 0; idx < widths.size() && idx < list->GetColumnCount(); ++idx)
-        list->GetColumn(unsigned(idx))->SetWidth(list->GetParent()->FromDIP(widths[idx]));
-}
-
 class PrintLogDialog : public DPIDialog
 {
 public:
@@ -748,9 +732,16 @@ public:
             if (it->is_object())
                 m_entries.push_back(*it);
 
+        m_tabs = new TabCtrl(this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+                             wxTR_NO_BUTTONS | wxTR_HIDE_ROOT | wxTR_SINGLE | wxTR_NO_LINES | wxBORDER_NONE | wxWANTS_CHARS | wxTR_FULL_ROW_HIGHLIGHT);
+        m_tabs->Bind(wxEVT_RIGHT_DOWN, [](wxMouseEvent &) {});
+        m_tabs->SetFont(Label::Body_14);
+        m_book = new wxSimplebook(this, wxID_ANY);
+
+        auto *prints_page = new wxPanel(m_book);
+        prints_page->SetBackgroundColour(*wxWHITE);
         auto *prints = new wxBoxSizer(wxHORIZONTAL);
-        m_list       = create_list(this, {{_L("Logged"), kListWidths[0]}, {_L("Result"), kListWidths[1]}, {_L("Print"), kListWidths[2]}});
-        m_list->SetMinSize(wxSize(FromDIP(kListWidth), FromDIP(kHeight)));
+        m_list       = add_list(prints_page, {{_L("Logged"), 130}, {_L("Result"), 150}, {_L("Print"), 200}}, kListWidth, kHeight);
         for (const json &e : m_entries) {
             wxString when, result, print;
             try {
@@ -768,15 +759,27 @@ public:
             m_list->AppendItem(row);
         }
         prints->Add(m_list, 0, wxEXPAND | wxRIGHT, FromDIP(10));
-        m_text = new wxTextCtrl(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(kTextWidth), FromDIP(kHeight)),
+        m_text = new wxTextCtrl(prints_page, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(kTextWidth), FromDIP(kHeight)),
                                 wxTE_MULTILINE | wxTE_READONLY | wxTE_DONTWRAP);
         prints->Add(m_text, 1, wxEXPAND);
-        sizer->Add(prints, 1, wxEXPAND | wxALL, FromDIP(10));
+        prints_page->SetSizer(prints);
+
+        m_book->AddPage(prints_page, _L("Prints"));
+        m_tabs->AppendItem(_L("Prints"));
+        m_book->AddPage(create_summary(m_book, log), _L("Summary"));
+        m_tabs->AppendItem(_L("Summary"));
+        const StateColor tab_colour(std::make_pair(wxColour("#6B6B6C"), (int) StateColor::NotChecked),
+                                    std::make_pair(wxColour("#363636"), (int) StateColor::Normal));
+        for (size_t idx = 0; idx < m_tabs->GetCount(); ++idx)
+            m_tabs->SetItemTextColour(idx, tab_colour);
+        sizer->Add(m_tabs, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(5));
+        sizer->Add(m_book, 1, wxEXPAND | wxALL, FromDIP(10));
 
         auto *btns = new DialogButtons(this, {L("Use these settings"), "OK"}, "", 1 /*left_aligned*/);
         m_use      = btns->GetFIRST();
         m_use->SetToolTip(_L("Select the presets this print was sliced with and set the settings it changed from them, as it printed. "
                              "The model is not changed."));
+        m_use->Disable(); // Until a print with settings is selected
         m_use->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { on_use(); });
         btns->GetOK()->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { EndModal(wxID_OK); });
         sizer->Add(btns, 0, wxEXPAND);
@@ -791,10 +794,21 @@ public:
         else
             show_selected();
 
+        // "Use these settings" acts on the selected print, so it shows with the list of prints only
+        m_tabs->Bind(wxEVT_TAB_SEL_CHANGED, [this, btns](wxCommandEvent &e) {
+            for (size_t idx = 0; idx < m_tabs->GetCount(); ++idx)
+                m_tabs->SetItemBold(idx, int(idx) == e.GetSelection());
+            m_book->SetSelection(e.GetSelection());
+            m_use->Show(e.GetSelection() == 0);
+            btns->Layout();
+        });
+        m_tabs->SelectItem(0);
+
         SetSizerAndFit(sizer);
         CenterOnParent();
         wxGetApp().UpdateDlgDarkUI(this);
-        wxGetApp().UpdateDVCDarkUI(m_list);
+        for (const List &list : m_lists)
+            wxGetApp().UpdateDVCDarkUI(list.ctrl);
     }
 
     // The entry whose settings the user chose to use, or null
@@ -803,8 +817,12 @@ public:
 protected:
     void on_dpi_changed(const wxRect &) override
     {
-        m_list->SetMinSize(wxSize(FromDIP(kListWidth), FromDIP(kHeight)));
-        rescale_list(m_list, std::vector<int>(std::begin(kListWidths), std::end(kListWidths)));
+        m_tabs->Rescale();
+        for (const List &list : m_lists) {
+            list.ctrl->SetMinSize(wxSize(FromDIP(list.width), FromDIP(list.height)));
+            for (size_t idx = 0; idx < list.column_widths.size() && idx < list.ctrl->GetColumnCount(); ++idx)
+                list.ctrl->GetColumn(unsigned(idx))->SetWidth(FromDIP(list.column_widths[idx]));
+        }
         m_text->SetMinSize(wxSize(FromDIP(kTextWidth), FromDIP(kHeight)));
         GetSizer()->SetSizeHints(this);
         Refresh();
@@ -813,14 +831,160 @@ protected:
     void on_sys_color_changed() override
     {
         wxGetApp().UpdateDlgDarkUI(this);
-        wxGetApp().UpdateDVCDarkUI(m_list);
+        for (const List &list : m_lists)
+            wxGetApp().UpdateDVCDarkUI(list.ctrl);
     }
 
 private:
-    static constexpr int kListWidths[3] = {130, 150, 200};
-    static constexpr int kListWidth     = 490;
-    static constexpr int kTextWidth     = 520;
-    static constexpr int kHeight        = 420;
+    static constexpr int kListWidth  = 490;
+    static constexpr int kTextWidth  = 520;
+    static constexpr int kHeight     = 420;
+    // The lists of the summary
+    static constexpr int kSummaryHeight = 170;
+
+    // A list of rows of text and its sizes in DIP, kept to scale them when the DPI changes
+    struct List
+    {
+        wxDataViewListCtrl *ctrl;
+        std::vector<int>    column_widths;
+        int                 width;
+        int                 height;
+    };
+
+    // Adds a list to `parent` with columns of the given labels and widths, `width` and `height` in DIP
+    wxDataViewListCtrl *add_list(wxWindow *parent, const std::vector<std::pair<wxString, int>> &columns, int width, int height)
+    {
+        auto *ctrl = new wxDataViewListCtrl(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxDV_SINGLE | wxDV_ROW_LINES);
+        List  list{ctrl, {}, width, height};
+        for (const auto &[label, column_width] : columns) {
+#ifdef _WIN32
+            // Draws the selected row readable in dark mode, as in PrintHostQueueDialog
+            ctrl->AppendColumn(new wxDataViewColumn(label, new TextRenderer(), ctrl->GetColumnCount(), FromDIP(column_width), wxALIGN_LEFT,
+                                                    wxDATAVIEW_COL_RESIZABLE));
+#else
+            ctrl->AppendTextColumn(label, wxDATAVIEW_CELL_INERT, FromDIP(column_width), wxALIGN_LEFT, wxDATAVIEW_COL_RESIZABLE);
+#endif
+            list.column_widths.push_back(column_width);
+        }
+        ctrl->SetMinSize(wxSize(FromDIP(width), FromDIP(height)));
+        m_lists.push_back(std::move(list));
+        return ctrl;
+    }
+
+    // A section of the summary: a title over a list
+    wxDataViewListCtrl *add_section(wxWindow *parent, wxSizer *sizer, const wxString &title, const std::vector<std::pair<wxString, int>> &columns)
+    {
+        auto *column = new wxBoxSizer(wxVERTICAL);
+        auto *label  = new wxStaticText(parent, wxID_ANY, title);
+        label->SetFont(Label::Head_14);
+        column->Add(label, 0, wxBOTTOM, FromDIP(4));
+        int width = 0;
+        for (const auto &c : columns)
+            width += c.second;
+        wxDataViewListCtrl *list = add_list(parent, columns, width + 10, kSummaryHeight);
+        column->Add(list, 1, wxEXPAND);
+        sizer->Add(column, 1, wxEXPAND | wxALL, FromDIP(5));
+        return list;
+    }
+
+    // The summary page: how many prints printed fine, overall and by preset, the most common failures, the filament
+    // used per month and how the print time estimate compares with the real times
+    wxWindow *create_summary(wxWindow *parent, const json &log)
+    {
+        auto *page = new wxPanel(parent);
+        page->SetBackgroundColour(*wxWHITE);
+        auto *sizer = new wxBoxSizer(wxVERTICAL);
+
+        PrintLogSummary summary;
+        try {
+            summary = summarize_print_log(log);
+        } catch (const std::exception &) {
+            // Left empty for a log edited by hand into a shape it cannot be read in
+        }
+        const auto percent = [](double fraction) { return wxString::Format("%.0f%%", fraction * 100.); };
+        wxString   overview;
+        if (summary.total.prints == 0)
+            overview = _L("No print results logged yet.");
+        else
+            // TRN In the print log summary. %1% is the number of logged prints, %2% how many of them printed fine, %3% that
+            // as a percentage, such as "83%".
+            overview = format_wxstr(_L_PLURAL("%1% print logged, %2% printed fine (%3%).", "%1% prints logged, %2% printed fine (%3%).",
+                                              summary.total.prints),
+                                    summary.total.prints, summary.total.successes, percent(summary.total.success_rate()));
+        auto *overview_text = new wxStaticText(page, wxID_ANY, overview);
+        overview_text->SetFont(Label::Head_14);
+        sizer->Add(overview_text, 0, wxALL, FromDIP(5));
+
+        const auto add_counts = [&percent](wxDataViewListCtrl *list, const std::vector<std::pair<std::string, PrintLogCount>> &counts) {
+            for (const auto &[name, count] : counts) {
+                wxVector<wxVariant> row;
+                row.push_back(wxVariant(from_u8(name)));
+                row.push_back(wxVariant(wxString::Format("%d", int(count.prints))));
+                row.push_back(wxVariant(wxString::Format("%d (%s)", int(count.successes), percent(count.success_rate()))));
+                list->AppendItem(row);
+            }
+        };
+        auto *top = new wxBoxSizer(wxHORIZONTAL);
+        add_counts(add_section(page, top, _L("By filament preset"), {{_L("Filament preset"), 190}, {_L("Prints"), 60}, {_L("Printed fine"), 100}}),
+                   summary.by_filament);
+        add_counts(add_section(page, top, _L("By process preset"), {{_L("Process preset"), 190}, {_L("Prints"), 60}, {_L("Printed fine"), 100}}),
+                   summary.by_process);
+        sizer->Add(top, 1, wxEXPAND);
+
+        auto *bottom   = new wxBoxSizer(wxHORIZONTAL);
+        auto *failures = add_section(page, bottom, _L("Most common failures"), {{_L("Failure"), 210}, {_L("Prints"), 60}});
+        for (const auto &[kind, count] : summary.failure_reasons) {
+            wxVector<wxVariant> row;
+            row.push_back(wxVariant(from_u8(kind_label(kind))));
+            row.push_back(wxVariant(wxString::Format("%d", int(count))));
+            failures->AppendItem(row);
+        }
+        auto *months = add_section(page, bottom, _L("Filament used per month"), {{_L("Month"), 90}, {_L("Filament"), 90}});
+        months->SetToolTip(_L("The filament weight of the logged prints that are linked to a slice, failed ones included, by the month they were logged in."));
+        for (const auto &[month, grams] : summary.filament_g_by_month) {
+            wxVector<wxVariant> row;
+            row.push_back(wxVariant(from_u8(month)));
+            row.push_back(wxVariant(wxString::Format("%.1f g", grams)));
+            months->AppendItem(row);
+        }
+        auto *times = add_section(page, bottom, _L("Print time estimate"), {{_L("Printer preset"), 150}, {_L("Compared with real prints"), 260}});
+        for (const auto &[printer, correction] : summary.time_corrections) {
+            wxString status;
+            if (correction.valid()) {
+                const wxString change = percent(std::abs(correction.typical_change));
+                if (correction.typical_change >= 0.005)
+                    // TRN In the print log summary. %1% is a percentage, such as "7%", %2% the number of prints it is learned from.
+                    status = format_wxstr(_L_PLURAL("Prints take %1% longer than estimated (%2% print).",
+                                                    "Prints take %1% longer than estimated (%2% prints).", correction.prints),
+                                          change, correction.prints);
+                else if (correction.typical_change <= -0.005)
+                    // TRN In the print log summary. %1% is a percentage, such as "7%", %2% the number of prints it is learned from.
+                    status = format_wxstr(_L_PLURAL("Prints take %1% less time than estimated (%2% print).",
+                                                    "Prints take %1% less time than estimated (%2% prints).", correction.prints),
+                                          change, correction.prints);
+                else
+                    // TRN In the print log summary. %1% is the number of prints compared.
+                    status = format_wxstr(_L_PLURAL("Prints take as long as estimated (%1% print).",
+                                                    "Prints take as long as estimated (%1% prints).", correction.prints),
+                                          correction.prints);
+            } else if (correction.usable < kMinPrintsForTimeCorrection)
+                // TRN In the print log summary. %1% is the number of successful prints with both an estimated and a real
+                // print time, %2% how many are needed.
+                status = format_wxstr(_L_PLURAL("Not enough prints yet: %1% with a known print time, %2% needed.",
+                                                "Not enough prints yet: %1% with a known print time, %2% needed.", correction.usable),
+                                      correction.usable, kMinPrintsForTimeCorrection);
+            else
+                status = _L("The print times vary too much to correct the estimate.");
+            wxVector<wxVariant> row;
+            row.push_back(wxVariant(from_u8(printer)));
+            row.push_back(wxVariant(status));
+            times->AppendItem(row);
+        }
+        sizer->Add(bottom, 1, wxEXPAND);
+
+        page->SetSizer(sizer);
+        return page;
+    }
 
     const json *selected() const
     {
@@ -858,6 +1022,9 @@ private:
 
     std::vector<json>   m_entries; // Newest first, as the list shows them
     json                m_entry_to_use;
+    std::vector<List>   m_lists;
+    TabCtrl            *m_tabs{nullptr};
+    wxSimplebook       *m_book{nullptr};
     wxDataViewListCtrl *m_list{nullptr};
     wxTextCtrl         *m_text{nullptr};
     Button             *m_use{nullptr};

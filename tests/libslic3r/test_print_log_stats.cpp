@@ -114,3 +114,86 @@ TEST_CASE("The log's time correction uses the printer's successful completed pri
     CHECK_THAT(fit.typical_change, WithinRel(0.1, 1e-9));
     CHECK_FALSE(print_time_correction(log, "Unknown printer").valid());
 }
+
+TEST_CASE("The print log summary counts prints, success rates, failures and filament per month", "[PrintLogStats]")
+{
+    // Noon UTC mid-month, so the month is the same in every time zone.
+    const double oct15 = 1792065600.; // 2026-10-15
+    const double nov15 = 1794744000.; // 2026-11-15
+    const double nov20 = 1795176000.; // 2026-11-20
+
+    json log = json::array();
+    log.push_back(json{{"time", oct15}, {"result", "success"}, {"process", "0.20mm Standard"}, {"filament", {"PLA", "PLA"}}, {"weight_g", 100.}});
+    log.push_back(json{{"time", nov15}, {"result", "warping"}, {"process", "0.20mm Standard"}, {"filament", {"ABS"}}, {"weight_g", 50.}});
+    log.push_back(json{{"time", nov20}, {"result", "warping"}, {"process", "0.12mm Fine"}, {"filament", {"ABS", "PLA"}}, {"weight_g", 25.5}});
+    log.push_back(json{{"time", nov20}, {"result", "adhesion"}});
+    log.push_back(json{{"time", nov20}, {"result", "success"}, {"file", "cube.gcode"}});
+    log.push_back(json{{"time", nov20}, {"notes", "no result: not a print"}});
+    log.push_back(42);
+
+    const PrintLogSummary summary = summarize_print_log(log);
+    CHECK(summary.total.prints == 5);
+    CHECK(summary.total.successes == 2);
+    CHECK_THAT(summary.total.success_rate(), WithinAbs(0.4, 1e-12));
+
+    // ABS and PLA are both in 2 prints; equal counts are sorted by name. The print with PLA twice counts once.
+    REQUIRE(summary.by_filament.size() == 2);
+    CHECK(summary.by_filament[0].first == "ABS");
+    CHECK(summary.by_filament[0].second.prints == 2);
+    CHECK(summary.by_filament[0].second.successes == 0);
+    CHECK(summary.by_filament[1].first == "PLA");
+    CHECK(summary.by_filament[1].second.prints == 2);
+    CHECK(summary.by_filament[1].second.successes == 1);
+
+    REQUIRE(summary.by_process.size() == 2);
+    CHECK(summary.by_process[0].first == "0.20mm Standard");
+    CHECK(summary.by_process[0].second.prints == 2);
+    CHECK(summary.by_process[0].second.successes == 1);
+    CHECK(summary.by_process[1].first == "0.12mm Fine");
+
+    REQUIRE(summary.failure_reasons.size() == 2);
+    CHECK(summary.failure_reasons[0] == std::make_pair(std::string("warping"), size_t(2)));
+    CHECK(summary.failure_reasons[1] == std::make_pair(std::string("adhesion"), size_t(1)));
+
+    REQUIRE(summary.filament_g_by_month.size() == 2);
+    CHECK(summary.filament_g_by_month[0].first == "2026-10");
+    CHECK_THAT(summary.filament_g_by_month[0].second, WithinAbs(100., 1e-9));
+    CHECK(summary.filament_g_by_month[1].first == "2026-11");
+    CHECK_THAT(summary.filament_g_by_month[1].second, WithinAbs(75.5, 1e-9));
+
+    CHECK(summary.time_corrections.empty());
+}
+
+TEST_CASE("The print log summary keeps the most common failure reasons only", "[PrintLogStats]")
+{
+    json log = json::array();
+    const std::vector<std::pair<std::string, int>> failures{{"other", 1},       {"warping", 4}, {"stringing", 2},
+                                                            {"adhesion", 3},    {"layer_shift", 5}, {"supports", 6}};
+    for (const auto &[reason, times] : failures)
+        for (int i = 0; i < times; ++i)
+            log.push_back(json{{"result", reason}});
+
+    const PrintLogSummary summary = summarize_print_log(log);
+    CHECK(summary.total.prints == 21);
+    REQUIRE(summary.failure_reasons.size() == 5);
+    CHECK(summary.failure_reasons.front().first == "supports");
+    CHECK(summary.failure_reasons.back().first == "stringing");
+    CHECK(summarize_print_log(log, 2).failure_reasons.size() == 2);
+}
+
+TEST_CASE("The print log summary has the time correction of each printer preset", "[PrintLogStats]")
+{
+    json log = json::array();
+    for (double estimate : {3600., 7200., 10800.})
+        log.push_back(logged_print("X-Max 3", estimate, 1.07 * estimate));
+    log.push_back(logged_print("Q1 Pro", 3600., 3700.));
+
+    const PrintLogSummary summary = summarize_print_log(log);
+    REQUIRE(summary.time_corrections.size() == 2);
+    CHECK(summary.time_corrections[0].first == "Q1 Pro");
+    CHECK_FALSE(summary.time_corrections[0].second.valid());
+    CHECK(summary.time_corrections[0].second.usable == 1);
+    CHECK(summary.time_corrections[1].first == "X-Max 3");
+    REQUIRE(summary.time_corrections[1].second.valid());
+    CHECK_THAT(summary.time_corrections[1].second.typical_change, WithinRel(0.07, 1e-9));
+}
