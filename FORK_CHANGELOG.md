@@ -15,7 +15,7 @@ Nothing at the moment.
 
 - **Test fix:** the "a zero first layer Z offset changes nothing" test compared the whole G-code, including the
   settings list at its end, which records the value ("0" vs "0,0"). It now ignores that one line. No change to
-  slicing. (see the commit after 50552f37b)
+  slicing. (5d12b2a62)
 
 - **Print time learned from your prints.** From successful prints in the print log (Orca's estimate vs. the real
   printing time, per printer preset, at least 3 prints, outliers dropped), the G-code preview adds a line under the
