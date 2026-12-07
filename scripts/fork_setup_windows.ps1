@@ -6,7 +6,7 @@
 # It installs Git, CMake, Perl and the Visual Studio 2022 C++ build tools with WinGet (Windows asks to allow the
 # Visual Studio install), clones the fork into C:\OrcaSlicer, or updates it if it is already there, and then builds
 # the dependencies and OrcaSlicer. The first build takes 1-2 hours; later builds only recompile what changed.
-# Running it again is safe: installed tools are skipped and an existing clone is updated.
+# Running it again is safe: Visual Studio is not reinstalled and an existing clone is updated.
 #
 # Set $env:ORCA_DIR before running to use another folder, and $env:ORCA_SKIP_BUILD=1 to install and clone only.
 
@@ -40,7 +40,12 @@ if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
 }
 
 if (Test-Path (Join-Path $dir '.git')) {
-    Invoke-Step "Updating the fork in $dir" { git -C $dir pull --ff-only origin $branch }
+    $current = (git -C $dir rev-parse --abbrev-ref HEAD).Trim()
+    if ($current -ne $branch) { throw "$dir has the branch '$current' checked out, not '$branch'. Switch to '$branch' and run this again." }
+    git -C $dir pull --ff-only origin $branch
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not update $dir from GitHub: it has local changes or commits that GitHub doesn't have. Commit or stash them (or ask Claude to), then run this again."
+    }
 } else {
     Invoke-Step "Cloning the fork into $dir" {
         git clone --branch $branch --single-branch --filter=blob:none $repo $dir
@@ -49,8 +54,17 @@ if (Test-Path (Join-Path $dir '.git')) {
 
 $buildScript = Join-Path $dir 'build_win.bat'
 
-Invoke-Step 'Installing CMake, Perl and the Visual Studio 2022 C++ build tools' {
-    cmd /c "`"$buildScript`" -u --install-vs buildtools --vs 2022"
+# build_win.bat always reinstalls Visual Studio when asked to, so only ask when Visual Studio 2022 with the C++ tools
+# isn't there yet.
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+$haveVs  = (Test-Path $vswhere) -and
+           (& $vswhere -products * -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath)
+if ($haveVs) {
+    Invoke-Step 'Installing CMake and Perl (Visual Studio 2022 is already installed)' { cmd /c "`"$buildScript`" -u" }
+} else {
+    Invoke-Step 'Installing CMake, Perl and the Visual Studio 2022 C++ build tools' {
+        cmd /c "`"$buildScript`" -u --install-vs buildtools --vs 2022"
+    }
 }
 Update-PathFromRegistry
 
@@ -61,7 +75,7 @@ if ($env:ORCA_SKIP_BUILD -eq '1') {
 }
 
 Invoke-Step 'Building the dependencies and OrcaSlicer (the first time takes 1-2 hours)' {
-    cmd /c "`"$buildScript`" -d -s -i"
+    cmd /c "`"$buildScript`" -d -s -i --vs 2022"
 }
 
 Write-Host ''
