@@ -1149,9 +1149,13 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
 
 
         double current_z = gcodegen.writer().get_position().z();
-        if (z == -1.) // in case no specific z was provided, print at current_z pos
+        if (z == -1.) { // in case no specific z was provided, print at current_z pos
             z = current_z;
-        else // Orca: on the first layer the tower is raised by the first layer Z offset of the filament it purges, as the layer is.
+            // Orca: on the first layer the current height holds the outgoing filament's first layer Z offset; the tower
+            // purges the incoming filament at its own.
+            if (new_filament_id != -1)
+                z += gcodegen.first_layer_filament_z_offset(unsigned(new_filament_id)) - gcodegen.m_first_layer_filament_z_offset;
+        } else // Orca: on the first layer the tower is raised by the first layer Z offset of the filament it purges, as the layer is.
             z += new_filament_id != -1 ? gcodegen.first_layer_filament_z_offset(unsigned(new_filament_id)) :
                                          gcodegen.m_first_layer_filament_z_offset;
         // Orca: wipe_tower_no_sparse_layers crash guard. With sparse layers skipped the tower is
@@ -1493,11 +1497,16 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         const Vec2d position_before_change_gcode = gcodegen.point_to_gcode(gcodegen.last_pos()) - plate_origin_2d.cast<double>();
 
         std::string toolchange_command;
-        if (tcr.priming || (new_filament_id >= 0 && gcodegen.writer().need_toolchange(new_filament_id)))
+        if (tcr.priming || (new_filament_id >= 0 && gcodegen.writer().need_toolchange(new_filament_id))) {
+            // Orca: on the first layer the incoming filament prints the rest of the layer at its own first layer Z
+            // offset; this path does not go through set_extruder(), which does the same.
+            if (new_filament_id >= 0)
+                gcodegen.apply_first_layer_filament_z_offset(unsigned(new_filament_id));
             // Orca: null-safe, layer-aware nozzle lookup — group_result may be null on
             // non-multi-nozzle paths (the helper falls back to the extruder id).
             toolchange_command = gcodegen.writer().toolchange(new_filament_id,
                 nozzle_id_for_gcode_placeholder(group_result, new_filament_id, new_extruder_id, m_layer_idx));
+        }
         if (!custom_gcode_changes_tool(toolchange_gcode_str, gcodegen.writer().toolchange_prefix(), new_filament_id))
             toolchange_gcode_str += toolchange_command;
         else {
@@ -1717,6 +1726,10 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             if (gcodegen.m_last_extrusion_raised && gcodegen.m_nominal_z > 0. && !gcodegen.config().belt_printer.value &&
                 z > gcodegen.m_nominal_z + EPSILON)
                 z = gcodegen.m_nominal_z;
+            // Orca: on the first layer the current height holds the outgoing filament's first layer Z offset; the tower
+            // purges the incoming filament at its own.
+            if (new_extruder_id != -1)
+                z += gcodegen.first_layer_filament_z_offset(unsigned(new_extruder_id)) - gcodegen.m_first_layer_filament_z_offset;
         } else {
             // Orca: on the first layer the tower is raised by the first layer Z offset of the filament it purges, as the layer is.
             z += new_extruder_id != -1 ? gcodegen.first_layer_filament_z_offset(unsigned(new_extruder_id)) :
