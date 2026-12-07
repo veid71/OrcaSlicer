@@ -1427,6 +1427,9 @@ wxBoxSizer* PreferencesDialog::create_item_preset_backup_now()
                 // TRN %1% is the file name of the backup just written.
                 show(weak_status.get(), format_wxstr(_L("Backed up to %1%"), from_path(boost::filesystem::path(result.file).filename())));
                 break;
+            case PresetBackupResult::Status::NoPresets:
+                show(weak_status.get(), _L("You have no presets of your own to back up yet."));
+                break;
             case PresetBackupResult::Status::FolderMissing:
                 show(weak_status.get(), _L("The backup folder can't be reached."));
                 break;

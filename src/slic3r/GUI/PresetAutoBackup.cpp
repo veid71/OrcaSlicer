@@ -168,6 +168,10 @@ void PresetAutoBackup::start(bool force, std::vector<Done> done)
     if (!queued) {
         m_running = false;
         BOOST_LOG_TRIVIAL(error) << "Preset backup: the job could not be queued";
+        PresetBackupResult failed;
+        failed.error = "the backup could not be started";
+        for (const Done& d : done)
+            d(failed);
         return;
     }
     m_poll.Start(POLL_MS);
@@ -189,6 +193,10 @@ void PresetAutoBackup::finished(const PresetBackupResult& result, const std::str
         break;
     case PresetBackupResult::Status::Unchanged:
         BOOST_LOG_TRIVIAL(info) << "Preset backup: the presets are unchanged since " << result.file;
+        clear_problem();
+        break;
+    case PresetBackupResult::Status::NoPresets:
+        BOOST_LOG_TRIVIAL(info) << "Preset backup: there are no user presets to back up";
         clear_problem();
         break;
     case PresetBackupResult::Status::FolderMissing:

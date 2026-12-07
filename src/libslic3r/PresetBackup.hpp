@@ -44,6 +44,8 @@ struct PresetBackupResult
         Unchanged,     // the newest backup already holds these presets, byte for byte: nothing written
         FolderMissing, // the backup folder does not exist or can't be reached
         Failed,        // reading the presets, writing the zip or renaming it failed
+        NoPresets,     // there are no user presets: nothing written and nothing pruned, so an empty or unreadable
+                       // preset folder never rotates real backups out
     };
     Status      status = Status::Failed;
     std::string file;  // the backup written, or the newest one where unchanged
@@ -52,7 +54,8 @@ struct PresetBackupResult
 };
 
 // Writes a backup of `user_dir`'s presets into `folder` as preset_backup_file_name(`local_time`), through a temporary
-// file renamed once complete, then deletes the oldest backups beyond `keep`. Unless `force`, nothing is written where
+// file renamed once complete and checked against what was meant to go in, then deletes the oldest backups beyond `keep`,
+// never the one just written. Unless `force`, nothing is written where
 // the newest backup in `folder` already holds the same files. Pruning runs either way. Any thread.
 PresetBackupResult write_preset_backup(const boost::filesystem::path& user_dir, const boost::filesystem::path& folder,
                                        const std::tm& local_time, size_t keep, bool force);

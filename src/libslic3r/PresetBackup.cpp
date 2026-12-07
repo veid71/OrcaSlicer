@@ -206,16 +206,23 @@ PresetBackupResult write_preset_backup(const fs::path& user_dir, const fs::path&
         return result;
     }
 
+    if (entries.empty()) {
+        result.status = PresetBackupResult::Status::NoPresets;
+        return result;
+    }
+
     std::vector<std::string> existing = file_names_in(folder);
     std::vector<std::string> backups;
     std::copy_if(existing.begin(), existing.end(), std::back_inserter(backups), is_preset_backup_file_name);
     const auto newest = std::max_element(backups.begin(), backups.end());
+    std::string written;
 
     if (!force && newest != backups.end() && backup_holds(folder / *newest, entries)) {
         result.status = PresetBackupResult::Status::Unchanged;
         result.file   = (folder / *newest).string();
     } else {
         const std::string name  = preset_backup_file_name(local_time);
+        written = name;
         const fs::path    final_path = folder / name;
         // Not a backup's name, so an interrupted write is never taken for one, nor pruned.
         const fs::path    temp_path  = folder / (name + ".tmp");
@@ -226,6 +233,10 @@ PresetBackupResult write_preset_backup(const fs::path& user_dir, const fs::path&
                     zipper.add_entry(e.name, e.data.data(), e.data.size());
                 zipper.finalize();
             }
+            // The zip's last bytes reach the disk only when it is closed, and a failure there is only logged: a
+            // full disk or a dropped network share would otherwise leave a broken file counted as the newest backup.
+            if (!backup_holds(temp_path, entries))
+                throw std::runtime_error("the backup could not be read back after writing it");
             fs::rename(temp_path, final_path);
         } catch (const std::exception& ex) {
             result.error = ex.what();
@@ -238,6 +249,10 @@ PresetBackupResult write_preset_backup(const fs::path& user_dir, const fs::path&
     }
 
     for (const std::string& old : preset_backups_to_prune(std::move(existing), keep)) {
+        // Names are local time, which can step back (end of daylight saving time, a clock correction), so the
+        // backup just written may sort as an old one.
+        if (old == written)
+            continue;
         fs::remove(folder / old, ec);
         if (ec)
             result.prune_errors.push_back(old + (ec ? ": " + ec.message() : std::string()));

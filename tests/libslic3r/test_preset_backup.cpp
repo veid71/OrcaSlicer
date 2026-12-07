@@ -170,3 +170,32 @@ TEST_CASE("a backup to a folder that does not exist fails without writing", "[Pr
     CHECK(result.status == PresetBackupResult::Status::FolderMissing);
     CHECK_FALSE(fs::exists(missing));
 }
+
+TEST_CASE("with no user presets nothing is written and no backup is deleted", "[PresetBackup]")
+{
+    ScopedTemporaryDir user("orca-preset-backup-user");
+    ScopedTemporaryDir backups("orca-preset-backup-folder");
+    write_file(backups.path() / "OrcaSlicer-presets-20200101-000000.zip", "a real backup");
+    write_file(backups.path() / "OrcaSlicer-presets-20200102-000000.zip", "another real backup");
+
+    for (const bool force : {false, true}) {
+        INFO("force " << force);
+        const PresetBackupResult result = write_preset_backup(user.path(), backups.path(), make_time(2026, 1, 1, 10, 0, 0), 1, force);
+        CHECK(result.status == PresetBackupResult::Status::NoPresets);
+        CHECK(files_in(backups.path()) == std::set<std::string>{"OrcaSlicer-presets-20200101-000000.zip",
+                                                                 "OrcaSlicer-presets-20200102-000000.zip"});
+    }
+}
+
+TEST_CASE("the backup just written is kept even when the clock went back past the newest one", "[PresetBackup]")
+{
+    // The end of daylight saving time: 01:50, then the clock steps back and 01:30 comes after it.
+    ScopedTemporaryDir user("orca-preset-backup-user");
+    ScopedTemporaryDir backups("orca-preset-backup-folder");
+    write_file(user.path() / "default" / "filament" / "My PLA.json", "{\"name\": \"My PLA\"}");
+    write_file(backups.path() / "OrcaSlicer-presets-20261101-015000.zip", "the backup before the clock change");
+
+    const PresetBackupResult result = write_preset_backup(user.path(), backups.path(), make_time(2026, 11, 1, 1, 30, 0), 1, false);
+    REQUIRE(result.status == PresetBackupResult::Status::Written);
+    CHECK(fs::exists(result.file));
+}
