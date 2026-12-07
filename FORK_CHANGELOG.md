@@ -11,6 +11,16 @@ same as upstream's.
 
 Nothing at the moment.
 
+## 2026-12-07: print monitor additions and print result prompt
+
+- **Device tab** (Moonraker/Klipper printers): shows the **chamber temperature** (and its target when the chamber is
+  a heater), found by a Klipper heater or sensor with "chamber" in its name, and the **layer number** when the
+  printer reports it. Klipper only knows the layers if the G-code tells it with `SET_PRINT_STATS_INFO`; the newer
+  Qidi profiles do, the X-Max 3 profile doesn't yet. (e5e37aa9b)
+- **"How did it go?"** When a print finishes, fails or is cancelled, a notification asks; "It worked" or "It failed"
+  opens the print result log entry, filled in with the file, the printer, the times and, if the file was sent from
+  this session, the slice's settings. Preferences: "Ask how a print went when it finishes" (on by default). (e5e37aa9b)
+
 ## 2026-12-06: bug hunt, round 9 (final confirmation)
 
 Re-checked the last code change and every test added since the hunt began, after the Windows builds ran them.
