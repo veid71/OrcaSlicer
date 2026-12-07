@@ -249,6 +249,12 @@ extern std::string bbs_3mf_get_thumbnail(const char * path);
 // Lightweight check: does this 3mf carry the "published" (orca_published == "1") marker? Only reads the 3D/3dmodel.model metadata node
 extern bool bbs_3mf_is_published(const std::string &path);
 
+// Reads the printer a 3MF project was made for from its project settings, without loading the project: the printer
+// preset name, its printer_model and nozzle diameters. Returns false, with empty outputs, when the file has no project
+// settings or they name no printer.
+extern bool bbs_3mf_get_project_printer(const std::string &path, std::string &printer_name, std::string &printer_model,
+                                        std::vector<double> &nozzle_diameters);
+
 extern bool load_gcode_3mf_from_stream(std::istream & data, DynamicPrintConfig* config, Model* model, PlateDataPtrs* plate_data_list,
        Semver* file_version);
 

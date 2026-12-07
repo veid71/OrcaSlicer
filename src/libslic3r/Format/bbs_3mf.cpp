@@ -9911,6 +9911,54 @@ bool bbs_3mf_is_published(const std::string &path)
     return probe.published;
 }
 
+bool bbs_3mf_get_project_printer(const std::string &path, std::string &printer_name, std::string &printer_model,
+                                 std::vector<double> &nozzle_diameters)
+{
+    printer_name.clear();
+    printer_model.clear();
+    nozzle_diameters.clear();
+
+    mz_zip_archive archive;
+    mz_zip_zero_struct(&archive);
+    if (!open_zip_reader(&archive, path))
+        return false;
+    ScopeGuard close_archive([&archive]() { close_zip_reader(&archive); });
+
+    const int index = mz_zip_reader_locate_file(&archive, BBS_PROJECT_CONFIG_FILE.c_str(), nullptr, 0);
+    if (index < 0)
+        return false;
+    mz_zip_archive_file_stat stat;
+    if (!mz_zip_reader_file_stat(&archive, index, &stat) || !is_zip_entry_size_plausible(stat, MAX_METADATA_ENTRY_SIZE))
+        return false;
+    std::string text(stat.m_uncomp_size, '\0');
+    if (!mz_zip_reader_extract_to_mem(&archive, index, text.data(), text.size(), 0))
+        return false;
+
+    try {
+        const nlohmann::json json = nlohmann::json::parse(text);
+        if (!json.is_object())
+            return false;
+        // Values are written as strings, lists as arrays of strings.
+        auto string_of = [&json](const char *key) {
+            const auto it = json.find(key);
+            return it != json.end() && it->is_string() ? it->get<std::string>() : std::string();
+        };
+        printer_name  = string_of("printer_settings_id");
+        printer_model = string_of("printer_model");
+        const auto nozzles = json.find("nozzle_diameter");
+        if (nozzles != json.end() && nozzles->is_array())
+            for (const auto &value : *nozzles) {
+                if (value.is_number())
+                    nozzle_diameters.push_back(value.get<double>());
+                else if (value.is_string())
+                    nozzle_diameters.push_back(string_to_double_decimal_point(value.get<std::string>()));
+            }
+    } catch (const std::exception &) {
+        return false;
+    }
+    return !printer_name.empty() || !printer_model.empty();
+}
+
 bool load_gcode_3mf_from_stream(std::istream &data, DynamicPrintConfig *config, Model *model, PlateDataPtrs *plate_data_list, Semver *file_version)
 {
     CNumericLocalesSetter locales_setter;

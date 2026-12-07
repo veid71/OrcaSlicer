@@ -49,6 +49,7 @@
 #include <fstream>
 #include "libslic3r/calib.hpp"
 #include "libslic3r/ParameterUtils.hpp"
+#include "libslic3r/KeepPrinterImport.hpp"
 #include <iterator>
 #include "libslic3r/Format/OBJ.hpp"
 #include "libslic3r/Geometry.hpp"
@@ -275,6 +276,7 @@
 #include "ImageDPIFrame.hpp"
 #include "Widgets/Label.hpp"
 #include "Widgets/RadioGroup.hpp"
+#include "Widgets/LabeledCheckBox.hpp"
 #include "Widgets/CheckBox.hpp"
 #include "Widgets/Button.hpp"
 
@@ -511,7 +513,9 @@ enum class LoadType : unsigned char
     Unknown,
     OpenProject,
     LoadGeometry,
-    LoadConfig
+    LoadConfig,
+    // A project made for another printer, opened with the selected printer, process and filaments kept.
+    KeepPrinter
 };
 
 class SlicedInfo : public wxStaticBoxSizer
@@ -9146,6 +9150,65 @@ static void confirm_file_post_process_scripts(wxWindow *parent, const std::strin
 
 // After the settings of a project or a G-code were loaded into the presets: size the per-filament project
 // lists to the loaded filament count, and drop state only a connected printer may set.
+// Opening a project with the selected printer kept (LoadStrategy::KeepPrinter): the plates keep their names, locks and
+// the settings that suit any printer, and lose their sliced results, which were made for the project's printer. The
+// objects move with their plates onto the selected printer's plate grid, keeping their place around each bed centre.
+static void prepare_keep_printer_plates(PlateDataPtrs& plates, Model& model, const DynamicPrintConfig& file_config,
+                                        const DynamicPrintConfig& current_config, PartPlateList& plate_list, size_t filament_count)
+{
+    for (PlateData*& plate : plates) {
+        auto* kept                  = new PlateData();
+        kept->plate_index           = plate->plate_index;
+        kept->locked                = plate->locked;
+        kept->plate_name            = plate->plate_name;
+        kept->objects_and_instances = plate->objects_and_instances;
+        kept->obj_inst_map          = plate->obj_inst_map;
+        kept->config.apply(plate->config);
+        for (const std::string& key : keep_printer_dropped_plate_keys(kept->config, filament_count)) {
+            kept->config.erase(key);
+            BOOST_LOG_TRIVIAL(info) << "Keep my printer: plate " << kept->plate_index << " setting " << key << " not loaded";
+        }
+        delete plate;
+        plate = kept;
+    }
+
+    auto bed_box = [](const DynamicPrintConfig& config) {
+        BoundingBoxf box;
+        if (const auto* area = config.option<ConfigOptionPoints>("printable_area"))
+            for (const Vec2d& point : area->values)
+                box.merge(point);
+        return box;
+    };
+    const BoundingBoxf file_bed    = bed_box(file_config);
+    const BoundingBoxf current_bed = bed_box(current_config);
+    int                plate_width = 0, plate_depth = 0;
+    double             plate_height = 0.;
+    plate_list.get_plate_size(plate_width, plate_depth, plate_height);
+    if (plates.empty() || !file_bed.defined || !current_bed.defined || plate_width <= 0 || plate_depth <= 0)
+        return;
+
+    // The plate list spaces plates by a fixed share of their size; a plate is as wide as the bed's printable area.
+    const double gap_x = plate_list.plate_stride_x() / plate_width;
+    const double gap_y = plate_list.plate_stride_y() / plate_depth;
+    PlateGrid    from, to;
+    from.count = to.count = int(plates.size());
+    from.cols = to.cols = compute_colum_count(from.count);
+    from.stride_x       = int(file_bed.size().x()) * gap_x;
+    from.stride_y       = int(file_bed.size().y()) * gap_y;
+    from.bed_center     = file_bed.center();
+    to.stride_x         = plate_list.plate_stride_x();
+    to.stride_y         = plate_list.plate_stride_y();
+    to.bed_center       = current_bed.center();
+
+    for (ModelObject* object : model.objects)
+        for (size_t i = 0; i < object->instances.size(); ++i) {
+            const Vec3d center      = object->instance_bounding_box(i).center();
+            const Vec2d translation = keep_printer_plate_translation(Vec2d(center.x(), center.y()), from, to);
+            ModelInstance* instance = object->instances[i];
+            instance->set_offset(instance->get_offset() + Vec3d(translation.x(), translation.y(), 0.));
+        }
+}
+
 static void sync_loaded_project_filament_config(DynamicConfig& proj_cfg)
 {
     ConfigOptionStrings* filament_color = proj_cfg.opt<ConfigOptionStrings>("filament_colour");
@@ -9267,6 +9330,8 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
     bool load_config = strategy & LoadStrategy::LoadConfig;
     bool imperial_units = strategy & LoadStrategy::ImperialUnits;
     bool silence = strategy & LoadStrategy::Silence;
+    // The selected printer, process and filaments stay; a project brings in its models, plates and object settings.
+    const bool keep_printer_strategy = load_model && load_config && (strategy & LoadStrategy::KeepPrinter);
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": load_model %1%, load_config %2%, input_files size %3%")%load_model %load_config %input_files.size();
 
@@ -9550,6 +9615,9 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                 // here (outside the config block below) so it stays alive for the embedded-preset
                 // gate, the metadata strip and the preset overlay after the block closes.
                 PublishedConfig published_config;
+                // This file opens with the selected printer kept (LoadStrategy::KeepPrinter), unless its project
+                // settings could not be read: then it imports its geometry only, as any such file does.
+                bool keep_printer = false;
                 {
                     DynamicPrintConfig& config_loaded = parsed_file.config;
 
@@ -9823,9 +9891,13 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                         }
                     }
 
+                    keep_printer = keep_printer_strategy && load_config && !published_config.published;
+                    const ConfigOptionStrings* file_colours = keep_printer ? config_loaded.option<ConfigOptionStrings>("filament_colour") : nullptr;
+
                     // 1. add extruder for prusa model if the number of existing extruders is not enough
                     // 2. add extruder for BBS or Other model if only import geometry, by choice or by the checks above
-                    if (en_3mf_file_type == En3mfType::From_Prusa || (load_model && !load_config)) {
+                    // 3. with the printer kept, add the project's filaments beyond the current ones, in the project's colors
+                    if (en_3mf_file_type == En3mfType::From_Prusa || (load_model && !load_config) || keep_printer) {
                         std::set<int> extruderIds;
                         for (ModelObject *o : model.objects) {
                             if (o->config.option("extruder")) extruderIds.insert(o->config.extruder());
@@ -9837,15 +9909,43 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                         int size = extruderIds.size() == 0 ? 0 : *(extruderIds.rbegin());
 
                         int filament_size = sidebar->combos_filament().size();
+                        if (keep_printer)
+                            size = int(keep_printer_filament_count(size_t(filament_size), file_colours != nullptr ? file_colours->values.size() : 0,
+                                                                   size_t(std::max(size, 0)), MAXIMUM_EXTRUDER_NUMBER));
                         while (filament_size < MAXIMUM_EXTRUDER_NUMBER && filament_size < size) {
                             int         filament_count = filament_size + 1;
-                            wxColour    new_col        = Plater::get_next_color_for_filament();
-                            std::string new_color      = new_col.GetAsString(wxC2S_HTML_SYNTAX).ToStdString();
+                            std::string new_color;
+                            if (file_colours != nullptr && size_t(filament_size) < file_colours->values.size())
+                                new_color = file_colours->values[filament_size];
+                            if (new_color.empty())
+                                new_color = Plater::get_next_color_for_filament().GetAsString(wxC2S_HTML_SYNTAX).ToStdString();
                             wxGetApp().preset_bundle->set_num_filaments(filament_count, new_color);
                             wxGetApp().plater()->on_filament_count_change(filament_count);
                             ++filament_size;
                         }
                         wxGetApp().get_tab(Preset::TYPE_PRINT)->update();
+                    }
+
+                    // With the printer kept, what in the objects only fits the project's printer is dropped.
+                    const size_t keep_printer_filaments = wxGetApp().preset_bundle->filament_presets.size();
+                    if (keep_printer) {
+                        const DynamicPrintConfig current_config = wxGetApp().preset_bundle->full_config();
+                        const auto dropped = keep_printer_sanitize_model(model, current_config, keep_printer_filaments);
+                        size_t dropped_gcodes = 0;
+                        for (auto& [plate_index, custom_gcodes] : model.plates_custom_gcodes)
+                            dropped_gcodes += keep_printer_drop_custom_gcodes(custom_gcodes, keep_printer_filaments);
+                        if (plate_data.size() > 0)
+                            prepare_keep_printer_plates(plate_data, model, config_loaded, current_config, partplate_list, keep_printer_filaments);
+                        if (!dropped.empty() || dropped_gcodes > 0) {
+                            std::string message = _u8L("Some settings of the project do not suit the selected printer and were not loaded:");
+                            for (const auto& [object_name, keys] : dropped)
+                                message += "\n-" + object_name + ": " + boost::algorithm::join(keys, ", ");
+                            if (dropped_gcodes > 0)
+                                message += "\n-" + _u8L("Custom G-code at layer heights, written for the project's printer");
+                            // Informational: the project loaded, these settings were left out.
+                            q->get_notification_manager()->bbl_show_3mf_warn_notification(message,
+                                NotificationManager::NotificationLevel::WarningNotificationLevel);
+                        }
                     }
 
                     // ORCA: legacy feature-filament default migration (1 -> 0) is now handled
@@ -9865,7 +9965,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                         Semver old_version(1, 5, 9);
                         // A published 3MF has no project config to migrate: skip the old-version
                         // translations even if a slicer tag slipped through classification.
-                        if ((en_3mf_file_type == En3mfType::From_BBS || en_3mf_file_type == En3mfType::From_Orca) && (file_version < old_version) && !published_config.published && load_model && load_config && !config_loaded.empty()) {
+                        if ((en_3mf_file_type == En3mfType::From_BBS || en_3mf_file_type == En3mfType::From_Orca) && (file_version < old_version) && !published_config.published && !keep_printer && load_model && load_config && !config_loaded.empty()) {
                             translate_old = true;
                             partplate_list.get_plate_size(current_width, current_depth, current_height);
                         }
@@ -9875,7 +9975,9 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                                 //set the size back
                                 partplate_list.reset_size(current_width + Bed3D::Axes::DefaultTipRadius, current_depth + Bed3D::Axes::DefaultTipRadius, current_height, false);
                             }
-                            if (const auto* colours_opt = config_loaded.option<ConfigOptionStrings>("filament_colour"))
+                            if (keep_printer)
+                                project_filament_count = int(keep_printer_filaments);
+                            else if (const auto* colours_opt = config_loaded.option<ConfigOptionStrings>("filament_colour"))
                                 project_filament_count = colours_opt->size();
                             partplate_list.load_from_3mf_structure(plate_data, project_filament_count);
                             partplate_list.update_slice_context_to_current_plate(background_process);
@@ -9889,7 +9991,8 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     }
 
                     // Orca: the project's own post-processing scripts, in its config and its embedded presets, need consent.
-                    if (load_config) {
+                    // A project opened with the printer kept loads neither.
+                    if (load_config && !keep_printer) {
                         std::vector<DynamicPrintConfig *> configs{&config_loaded};
                         for (Preset *preset : project_presets)
                             configs.push_back(&preset->config);
@@ -9899,7 +10002,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     // BBS:: project embedded presets (skipped for published projects: the author's
                     // embedded presets must not pollute the receiver's library, the overlay applies
                     // the published keys to the receiver's own presets instead).
-                    if ((project_presets.size() > 0) && load_config && !published_config.published) {
+                    if ((project_presets.size() > 0) && load_config && !published_config.published && !keep_printer) {
                         // load project embedded presets
                         PresetsConfigSubstitutions preset_substitutions;
                         PresetBundle &             preset_bundle = *wxGetApp().preset_bundle;
@@ -9914,7 +10017,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                         project_presets.clear();
                     }
 
-                    if (load_config && !config_loaded.empty()) {
+                    if (load_config && !config_loaded.empty() && !keep_printer) {
                         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ":" << __LINE__ << boost::format(", import 3mf IMPORT_LOAD_CONFIG \n");
                         wxString msg = wxString::Format(_L("Loading file: %s"), from_path(real_filename));
                         dlg_cont     = dlg.Update(loop_progress(progress_percent), msg);
@@ -9972,8 +10075,12 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                 // project filename (Save/Ctrl-S would overwrite the shared file), and the
                 // published metadata is consumed above and stripped so a later save is a normal
                 // unpublished 3MF.
-                if (published_out != nullptr && published_config.published)
+                // A project opened with the printer kept is a new project too: its file was made for another printer.
+                if (published_out != nullptr && (published_config.published || keep_printer))
                     *published_out = true;
+                // The plates and objects are laid out as in the project, so they are not centred on the bed below.
+                if (keep_printer)
+                    is_project_file = true;
                 if (published_config.published && load_config && this->model.model_info != nullptr) {
                     this->model.model_info->metadata_items.erase(ORCA_PUBLISHED_TAG);
                     this->model.model_info->metadata_items.erase(ORCA_PUBLISHED_KEYS_TAG);
@@ -10646,7 +10753,8 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
         }
     }
 
-    if (load_config) {
+    // A project opened with the printer kept does not offer to switch the printer to the connected one.
+    if (load_config && !keep_printer_strategy) {
         DeviceManager *dev = Slic3r::GUI::wxGetApp().getDeviceManager();
         if (dev) {
             MachineObject *obj = dev->get_selected_machine();
@@ -16901,6 +17009,7 @@ int Plater::new_project(Ops::Prompts prompts, bool silent, const wxString& proje
 }
 
 LoadType determine_load_type(std::string filename, std::string override_setting = "");
+LoadType choose_project_load_type(const fs::path& file, const std::string& display_name, const std::string& override_setting = "");
 
 // BBS: FIXME, missing resotre logic
 void Plater::load_project(wxString const& filename2,
@@ -16946,15 +17055,19 @@ void Plater::load_project(wxString const& filename2,
         strategy = strategy | LoadStrategy::Silence;
     } else if (originfile == "<loadall>") {
         // Do nothing
+    } else if (originfile == "<keepprinter>") {
+        strategy = strategy | LoadStrategy::KeepPrinter;
     } else if (originfile != "-") {
         strategy = strategy | LoadStrategy::Restore;
     } else {
-        switch (determine_load_type(filename.ToStdString())) {
+        switch (choose_project_load_type(into_path(filename), filename.ToStdString())) {
             case LoadType::OpenProject: break; // Do nothing
             case LoadType::LoadGeometry:; strategy = LoadStrategy::LoadModel; break;
+            case LoadType::KeepPrinter: strategy = strategy | LoadStrategy::KeepPrinter; break;
             default: return; // User cancelled
         }
     }
+    const bool keep_printer = strategy & LoadStrategy::KeepPrinter;
     bool load_restore = strategy & LoadStrategy::Restore;
 
     std::optional<Plater::TakeSnapshot> snapshot;
@@ -17032,7 +17145,9 @@ void Plater::load_project(wxString const& filename2,
             // reset() already cleared the project name, so restore the default title and keep
             // the file in recents. Only on a successful load: a failed or
             // cancelled load must not pollute "Recently opened".
-            p->set_project_name(_L("Untitled"));
+            // A project opened with the printer kept is a new project as well, named after its file: Save asks where
+            // to save it, so the file made for the other printer is not overwritten.
+            p->set_project_name(keep_printer ? from_path(path.stem()) : _L("Untitled"));
             if (!filename.IsEmpty())
                 wxGetApp().mainframe->add_to_recent_projects(filename);
         }
@@ -19711,6 +19826,142 @@ void ProjectDropDialog::on_dpi_changed(const wxRect& suggested_rect)
     Refresh();
 }
 
+// Asks how to open a project made for a printer other than the selected one.
+class OtherPrinterProjectDialog : public DPIDialog
+{
+public:
+    OtherPrinterProjectDialog(const std::string& filename, const std::string& printer)
+        : DPIDialog(static_cast<wxWindow*>(wxGetApp().mainframe), wxID_ANY, _L("Project from another printer"), wxDefaultPosition,
+                    wxDefaultSize, wxCAPTION | wxCLOSE_BOX)
+    {
+        SetBackgroundColour(*wxWHITE);
+        auto* sizer = new wxBoxSizer(wxVERTICAL);
+
+        // TRN %1% is the name of the printer preset a project file was made for.
+        auto* message = new Label(this, format_wxstr(_L("This project was made for the printer \"%1%\". How do you want to open it?"),
+                                                     from_u8(printer)));
+        message->SetFont(::Label::Body_14);
+        message->Wrap(FromDIP(400));
+        auto* file = new Label(this, from_u8(filename));
+        file->SetFont(::Label::Head_14);
+        file->Wrap(FromDIP(400));
+
+        m_choices = new RadioGroup(this,
+                                   {_L("Open as project"),
+                                    _L("Keep my printer, bring in the models with their plates, settings and colors"),
+                                    _L("Geometry only")},
+                                   wxVERTICAL);
+        m_choices->SetSelection(1);
+
+        m_remember = new LabeledCheckBox(this, _L("Remember my choice"));
+        m_remember->SetToolTip(_L("This option can be changed later in Preferences, under \"Project from another printer\"."));
+
+        auto* buttons = new DialogButtons(this, {"OK", "Cancel"});
+        buttons->GetOK()->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { EndModal(wxID_OK); });
+        buttons->GetCANCEL()->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { EndModal(wxID_CANCEL); });
+
+        sizer->AddSpacer(FromDIP(15));
+        sizer->Add(message, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(20));
+        sizer->AddSpacer(FromDIP(10));
+        sizer->Add(file, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(20));
+        sizer->AddSpacer(FromDIP(10));
+        sizer->Add(m_choices, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(20));
+        sizer->AddSpacer(FromDIP(10));
+        sizer->Add(m_remember, 0, wxLEFT | wxRIGHT, FromDIP(20));
+        sizer->AddSpacer(FromDIP(10));
+        sizer->Add(buttons, 0, wxEXPAND);
+
+        SetSizerAndFit(sizer);
+        CenterOnParent();
+        wxGetApp().UpdateDlgDarkUI(this);
+    }
+
+    // The chosen load type, and the preference value that remembers it.
+    LoadType load_type() const
+    {
+        switch (m_choices->GetSelection()) {
+        case 0: return LoadType::OpenProject;
+        case 2: return LoadType::LoadGeometry;
+        default: return LoadType::KeepPrinter;
+        }
+    }
+    std::string preference() const
+    {
+        switch (load_type()) {
+        case LoadType::OpenProject: return OPTION_OTHER_PRINTER_PROJECT_OPEN;
+        case LoadType::LoadGeometry: return OPTION_OTHER_PRINTER_PROJECT_GEOMETRY;
+        default: return OPTION_OTHER_PRINTER_PROJECT_KEEP_PRINTER;
+        }
+    }
+    bool remember() const { return m_remember->GetValue(); }
+
+protected:
+    void on_dpi_changed(const wxRect&) override
+    {
+        m_remember->Rescale();
+        GetSizer()->SetSizeHints(this);
+        Refresh();
+    }
+
+private:
+    RadioGroup*      m_choices{nullptr};
+    LabeledCheckBox* m_remember{nullptr};
+};
+
+// The printer a 3MF project was made for when it is not the selected printer, or an empty string: a project that names
+// no printer, or the selected printer, opens as it always did.
+static std::string other_printer_of_project(const fs::path& file)
+{
+    if (!boost::algorithm::iends_with(file.string(), ".3mf"))
+        return {};
+    ProjectPrinter project;
+    if (!bbs_3mf_get_project_printer(file.string(), project.name, project.model, project.nozzle_diameters))
+        return {};
+    const PresetCollection& printers = wxGetApp().preset_bundle->printers;
+    const Preset&           selected = printers.get_selected_preset();
+    ProjectPrinter          current;
+    current.name = selected.name;
+    if (const Preset* parent = printers.get_preset_parent(selected))
+        current.parent_name = parent->name;
+    if (const auto* model = selected.config.option<ConfigOptionString>("printer_model"))
+        current.model = model->value;
+    if (const auto* nozzles = selected.config.option<ConfigOptionFloats>("nozzle_diameter"))
+        current.nozzle_diameters = nozzles->values;
+    if (is_same_project_printer(project, current))
+        return {};
+    return project.name.empty() ? project.model : project.name;
+}
+
+// How to open a 3MF project. One made for another printer follows the "Project from another printer" preference, or
+// asks; any other follows the load behavior, as determine_load_type() does. A "Load Geometry Only" load behavior
+// applies to every project.
+LoadType choose_project_load_type(const fs::path& file, const std::string& display_name, const std::string& override_setting)
+{
+    AppConfig&        app_config = *wxGetApp().app_config;
+    const std::string behaviour  = override_setting.empty() ? app_config.get(SETTING_PROJECT_LOAD_BEHAVIOUR) : override_setting;
+    if (behaviour != OPTION_PROJECT_LOAD_BEHAVIOUR_LOAD_GEOMETRY) {
+        const std::string other_printer = other_printer_of_project(file);
+        if (!other_printer.empty()) {
+            const std::string action = app_config.get(SETTING_OTHER_PRINTER_PROJECT);
+            if (action == OPTION_OTHER_PRINTER_PROJECT_OPEN)
+                return LoadType::OpenProject;
+            if (action == OPTION_OTHER_PRINTER_PROJECT_KEEP_PRINTER)
+                return LoadType::KeepPrinter;
+            if (action == OPTION_OTHER_PRINTER_PROJECT_GEOMETRY)
+                return LoadType::LoadGeometry;
+            OtherPrinterProjectDialog dlg(display_name, other_printer);
+            if (dlg.ShowModal() != wxID_OK)
+                return LoadType::Unknown;
+            if (dlg.remember())
+                app_config.set(SETTING_OTHER_PRINTER_PROJECT, dlg.preference());
+            // BBS: jump to plater panel
+            wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
+            return dlg.load_type();
+        }
+    }
+    return determine_load_type(display_name, override_setting);
+}
+
 LoadType determine_load_type(std::string filename, std::string override_setting);
 
 static LoadType choose_3mf_load_type(Plater& plater, const fs::path& file)
@@ -19719,7 +19970,7 @@ static LoadType choose_3mf_load_type(Plater& plater, const fs::path& file)
         return LoadType::LoadGeometry;
     const std::string filename = encode_path(file.filename().string().c_str());
     const bool ask_when_relevant = wxGetApp().app_config->get(SETTING_PROJECT_LOAD_BEHAVIOUR) == OPTION_PROJECT_LOAD_BEHAVIOUR_ASK_WHEN_RELEVANT;
-    return determine_load_type(filename, !plater.model().objects.empty() && ask_when_relevant ? OPTION_PROJECT_LOAD_BEHAVIOUR_ALWAYS_ASK : "");
+    return choose_project_load_type(file, filename, !plater.model().objects.empty() && ask_when_relevant ? OPTION_PROJECT_LOAD_BEHAVIOUR_ALWAYS_ASK : "");
 }
 
 //BBS: remove GCodeViewer as seperate APP logic
@@ -19954,6 +20205,11 @@ bool Plater::open_3mf_file(const fs::path &file_path, LoadType load_type)
         }
         case LoadType::LoadConfig:
             load_files({file_path}, LoadStrategy::LoadConfig);
+            return true;
+        case LoadType::KeepPrinter:
+            if (!wxGetApp().can_load_project())
+                return false;
+            load_project(from_path(file_path), "<keepprinter>");
             return true;
         case LoadType::Unknown:
             return false;

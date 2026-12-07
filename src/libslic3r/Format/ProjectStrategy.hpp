@@ -24,6 +24,9 @@ enum class LoadStrategy
     // One of Orca's own models, such as a calibration test, loads as written: the geometry-import choices and
     // their dialogs are for a person's files, and a calibration reads values from its objects' names.
     BundledModel = 512,
+    // With LoadModel | LoadConfig: a project made for another printer brings in its models, plates, object settings and
+    // painting while the selected printer, process and filament presets stay (see KeepPrinterImport.hpp).
+    KeepPrinter = 1024,
 
     Restore = 0x10000 | LoadModel | LoadConfig | LoadAuxiliary | Silence,
 };

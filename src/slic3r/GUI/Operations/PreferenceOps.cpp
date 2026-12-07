@@ -208,6 +208,16 @@ std::vector<Preference> build_table()
               {OPTION_PROJECT_LOAD_BEHAVIOUR_ALWAYS_ASK, L("Always Ask")},
               {OPTION_PROJECT_LOAD_BEHAVIOUR_LOAD_GEOMETRY, L("Load Geometry Only")}},
              {L("Should printer/filament/process settings be loaded when opening a 3MF file?")});
+    t.choice(SETTING_OTHER_PRINTER_PROJECT, L("Project from another printer"),
+             {{OPTION_OTHER_PRINTER_PROJECT_ASK, L("Ask")},
+              {OPTION_OTHER_PRINTER_PROJECT_OPEN, L("Open as project")},
+              {OPTION_OTHER_PRINTER_PROJECT_KEEP_PRINTER, L("Keep my printer")},
+              {OPTION_OTHER_PRINTER_PROJECT_GEOMETRY, L("Geometry only")}},
+             {L("What to do when opening a project made for a printer other than the selected one. \"Open as project\" switches "
+                "to the project's printer, process and filaments. \"Keep my printer\" keeps the selected printer, process and "
+                "filaments and brings in the models with their plates, object settings and colors. \"Geometry only\" brings in "
+                "the models alone."),
+              L("A \"Load Geometry Only\" load behavior takes precedence.")});
     // The checkbox and the period's field share a row.
     t.checkbox("backup_switch", L("Auto backup"), {L("Backup your project periodically to help with restoring from an occasional crash.")})
         .own_row = true;

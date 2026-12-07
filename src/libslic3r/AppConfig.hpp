@@ -25,6 +25,13 @@
 #define OPTION_PROJECT_LOAD_BEHAVIOUR_ALWAYS_ASK "always_ask"
 #define OPTION_PROJECT_LOAD_BEHAVIOUR_LOAD_GEOMETRY "load_geometry_only"
 
+// What opening a project made for another printer does.
+#define SETTING_OTHER_PRINTER_PROJECT "other_printer_project_action"
+#define OPTION_OTHER_PRINTER_PROJECT_ASK "ask"
+#define OPTION_OTHER_PRINTER_PROJECT_OPEN "open_project"
+#define OPTION_OTHER_PRINTER_PROJECT_KEEP_PRINTER "keep_printer"
+#define OPTION_OTHER_PRINTER_PROJECT_GEOMETRY "geometry_only"
+
 #define SETTING_NETWORK_PLUGIN_VERSION "network_plugin_version"
 #define SETTING_NETWORK_PLUGIN_SKIPPED_VERSIONS "network_plugin_skipped_versions"
 #define SETTING_NETWORK_PLUGIN_UPDATE_DISABLED "network_plugin_update_prompts_disabled"

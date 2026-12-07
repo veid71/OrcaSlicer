@@ -646,6 +646,10 @@ void AppConfig::set_defaults()
         set(SETTING_PROJECT_LOAD_BEHAVIOUR, OPTION_PROJECT_LOAD_BEHAVIOUR_ASK_WHEN_RELEVANT);
     }
 
+    if (get(SETTING_OTHER_PRINTER_PROJECT).empty()) {
+        set(SETTING_OTHER_PRINTER_PROJECT, OPTION_OTHER_PRINTER_PROJECT_ASK);
+    }
+
     if (get("max_recent_count").empty()) {
         set("max_recent_count", "18");
     }
