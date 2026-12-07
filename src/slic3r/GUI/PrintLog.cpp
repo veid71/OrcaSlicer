@@ -29,6 +29,7 @@
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/PrintLogStats.hpp"
 #include "libslic3r/Utils.hpp"
 #include "slic3r/Utils/MoonrakerPrinterAgent.hpp"
 
@@ -88,6 +89,9 @@ std::string kind_label(const std::string &id)
 
 boost::filesystem::path log_path() { return boost::filesystem::path(data_dir()) / "print_log.json"; }
 
+// Counts the saves of the log in this session, so what is worked out from it is worked out again after a save.
+unsigned s_log_saves = 0;
+
 // Reads the log into `log`. Returns false, leaving `log` empty, when the file exists but cannot be
 // read or is not a log, so that the caller does not overwrite it.
 bool load_log(json &log)
@@ -139,6 +143,7 @@ bool save_log(const json &log)
                 throw std::runtime_error("write failed");
         }
         boost::filesystem::rename(tmp, path);
+        ++s_log_saves;
         return true;
     } catch (const std::exception &e) {
         BOOST_LOG_TRIVIAL(error) << "Print log: cannot write " << path.string() << ": " << e.what();
@@ -569,6 +574,53 @@ void render_print_log_legend(ImGuiWrapper &imgui, float window_padding, int laye
     ImGui::SameLine();
     if (imgui.button(_L("Log print result"), _L("Record how a print of this plate came out, and at which layer it failed, with the settings it was sliced with.")))
         wxGetApp().CallAfter([layer_number, layer_z]() { log_print_result(layer_number, layer_z); });
+}
+
+const PrintTimeCorrection &logged_print_time_correction(const std::string &printer_preset)
+{
+    // Read again when the log was saved here, written by another instance (its time changed) or the printer changed.
+    static struct
+    {
+        bool                valid{false};
+        unsigned            saves{0};
+        std::time_t         written{0};
+        std::string         printer;
+        PrintTimeCorrection correction;
+    } cache;
+    boost::system::error_code ec;
+    std::time_t               written = boost::filesystem::last_write_time(log_path(), ec);
+    if (ec)
+        written = 0;
+    if (!cache.valid || cache.saves != s_log_saves || cache.written != written || cache.printer != printer_preset) {
+        json log;
+        load_log(log);
+        cache.valid      = true;
+        cache.saves      = s_log_saves;
+        cache.written    = written;
+        cache.printer    = printer_preset;
+        cache.correction = print_time_correction(log, printer_preset);
+    }
+    return cache.correction;
+}
+
+void render_print_time_correction(ImGuiWrapper &imgui, float window_padding, double estimate_s)
+{
+    GUI_App &app = wxGetApp();
+    if (app.app_config == nullptr || !app.app_config->get_bool("correct_print_time_from_log") || app.preset_bundle == nullptr || estimate_s <= 0.)
+        return;
+    const PrintTimeCorrection &correction = logged_print_time_correction(app.preset_bundle->printers.get_selected_preset_name());
+    if (!correction.valid())
+        return;
+    ImGui::Dummy({window_padding, window_padding});
+    ImGui::SameLine();
+    // TRN In the G-code preview, under the estimated print time. %1% is a print time such as "2h14m", %2% the number of
+    // logged prints it was learned from.
+    imgui.text(format_wxstr(_L_PLURAL("Estimated from your prints: %1% (%2% print)", "Estimated from your prints: %1% (%2% prints)", correction.prints),
+                            short_time(get_time_dhms(static_cast<float>(correction.corrected(estimate_s)))), correction.prints));
+    if (ImGui::IsItemHovered())
+        imgui.tooltip(_L("The estimate corrected by how long your completed prints with this printer preset really took, as the print log "
+                         "records them. The G-code and the print time it exports are not changed. You can turn this off in the preferences."),
+                      ImGui::GetFontSize() * 30.f);
 }
 
 void show_print_log()

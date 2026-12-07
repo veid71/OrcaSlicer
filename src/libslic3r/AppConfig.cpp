@@ -578,6 +578,10 @@ void AppConfig::set_defaults()
         set_bool("ask_print_result", true);
     }
 
+    if (get("correct_print_time_from_log").empty()) {
+        set_bool("correct_print_time_from_log", true);
+    }
+
     if (get("ignore_ext_filament_in_filament_map").empty()){
         set_bool("ignore_ext_filament_in_filament_map", false);
     }

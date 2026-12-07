@@ -370,6 +370,11 @@ std::vector<Preference> build_table()
                   "Moonraker) finishes, cancels or stops it, and logs the answer in the print log with the settings the file was "
                   "sliced with.")})
         .fallback = "true";
+    t.checkbox("correct_print_time_from_log", L("Correct the print time from my print log"),
+               {L("If enabled, the time estimate of the sliced preview has an extra line with the print time corrected by how long "
+                  "your logged prints with the same printer preset really took, once at least 3 of them printed fine. Orca's own "
+                  "estimate, the G-code and the exported print time are not changed.")})
+        .fallback = "true";
 
     //// BEHAVIOUR > Preview
     t.section(kBehaviour, L("Preview"));

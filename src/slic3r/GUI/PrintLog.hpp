@@ -2,6 +2,8 @@
 
 #include <string>
 
+#include "libslic3r/PrintLogStats.hpp"
+
 namespace Slic3r { namespace GUI {
 
 class ImGuiWrapper;
@@ -14,6 +16,14 @@ class ImGuiWrapper;
 
 // The "Log print result" button of the G-code preview legend, for the plate shown, at the given layer.
 void render_print_log_legend(ImGuiWrapper &imgui, float window_padding, int layer_number, double layer_z);
+
+// The "Estimated from your prints" line under the G-code preview's time estimate: `estimate_s`, Orca's normal mode
+// estimate, corrected by how long the prints logged for the selected printer preset really took. Nothing when the
+// preference is off or the log holds no correction for that printer.
+void render_print_time_correction(ImGuiWrapper &imgui, float window_padding, double estimate_s);
+
+// The time correction the log holds for `printer_preset`, worked out again only when the log changed. UI thread.
+const PrintTimeCorrection &logged_print_time_correction(const std::string &printer_preset);
 
 // File > Print Log: shows the logged results, newest first.
 void show_print_log();

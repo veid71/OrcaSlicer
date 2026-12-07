@@ -6499,6 +6499,9 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     imgui.text(total_str + ":");
     ImGui::SameLine(max_len);
     imgui.text(short_time(get_time_dhms(time_mode.time)));
+    // The log records the normal mode estimate, so only that is corrected
+    if (wxGetApp().is_editor() && time_mode_id == libvgcode::ETimeMode::Normal)
+        render_print_time_correction(imgui, window_padding, time_mode.time);
 
     auto show_mode_button = [this, &imgui](const std::string& label, libvgcode::ETimeMode mode) {
         if (can_switch_time_mode() && imgui.button(label))

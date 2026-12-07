@@ -452,6 +452,8 @@ set(lisbslic3r_sources
     Print.cpp
     Print.hpp
     PrintObject.cpp
+    PrintLogStats.cpp
+    PrintLogStats.hpp
     PrintObjectSlice.cpp
     PrintRegion.cpp
     ProjectTask.cpp
