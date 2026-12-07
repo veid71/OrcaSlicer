@@ -107,6 +107,8 @@ public:
     wxWindow *   m_persistent_outline_color_button = {nullptr};
     wxStaticText *m_download_path_text       = {nullptr}; // the downloads folder, in its row
     wxBoxSizer * m_download_path_row         = {nullptr};
+    wxStaticText *m_preset_backup_folder_text = {nullptr}; // the preset backup folder, in its row
+    wxBoxSizer * m_preset_backup_folder_row   = {nullptr};
     ::ComboBox * m_network_version_combo     = {nullptr};
     std::vector<NetworkLibraryVersionInfo> m_available_versions;
 
@@ -130,6 +132,10 @@ public:
     wxBoxSizer *create_item_downloads(wxString title, wxString tooltip);
     // Shows the downloads folder the app configuration holds in its row. Ops::apply_preference() calls it.
     void        show_download_path();
+    wxBoxSizer *create_item_preset_backup_folder(wxString title, wxString tooltip);
+    wxBoxSizer *create_item_preset_backup_now();
+    // Shows the stored preset backup folder in its row.
+    void        show_preset_backup_folder();
     wxBoxSizer *create_item_input(wxString title, wxString title2, wxString tooltip, std::string param, std::function<void(wxString)> onchange = {}, const wxString wiki_url = "");
     wxBoxSizer *create_item_spinctrl(wxString title, wxString title2, wxString side_label, wxString tooltip, std::string param, int min, int max, std::function<void(int)> onchange = nullptr, const wxString wiki_url = "");
     wxBoxSizer *create_camera_orbit_mult_input(wxString title, wxString tooltip);

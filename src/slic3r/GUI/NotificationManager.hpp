@@ -207,6 +207,8 @@ enum class NotificationType
     ProjectAutoSaved,
     // A project auto-save could not write the file, or would have had to ask first. Shown once until a save succeeds.
     ProjectAutoSaveFailed,
+    // The user presets could not be backed up to the chosen folder. Shown once until a backup succeeds.
+    PresetBackupFailed,
     // A monitored printer ended a print: asks how it went, for the print log. One per print.
     PrintResultPrompt,
     // System presets the user depends on changed in a profile update; "Show changes" lists the values.

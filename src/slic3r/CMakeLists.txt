@@ -583,6 +583,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/PresetHints.cpp
     GUI/PresetHints.hpp
     GUI/PreviewFrameRateMonitor.hpp
+    GUI/PresetAutoBackup.cpp
+    GUI/PresetAutoBackup.hpp
     GUI/ProjectAutoSave.cpp
     GUI/ProjectAutoSave.hpp
     GUI/PrimitiveSizeDialog.cpp

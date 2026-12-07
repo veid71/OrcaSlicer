@@ -1,4 +1,5 @@
 #include "Preferences.hpp"
+#include "PresetAutoBackup.hpp"
 #include "ProjectAutoSave.hpp"
 #include "ToolbarCustomizeDialog.hpp"
 #include "slic3r/plugin/host/PluginPages.hpp"
@@ -65,6 +66,9 @@
 #include <wx/unichar.h>
 #include <wx/chartype.h>
 #include <wx/dirdlg.h>
+#include <wx/weakref.h>
+#include <boost/filesystem/path.hpp>
+#include "format.hpp"
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/GUI_Init.hpp"
@@ -1353,6 +1357,102 @@ wxBoxSizer* PreferencesDialog::create_item_downloads(wxString title, wxString to
     return m_sizer;
 }
 
+wxBoxSizer* PreferencesDialog::create_item_preset_backup_folder(wxString title, wxString tooltip)
+{
+    const wxString folder = from_u8(app_config->get(PRESET_BACKUP_FOLDER_KEY));
+
+    wxBoxSizer *sizer = create_item_label(title, tooltip);
+
+    auto path_text = new wxStaticText(m_parent, wxID_ANY, folder, wxDefaultPosition, wxSize(FromDIP(200), -1), wxST_ELLIPSIZE_MIDDLE);
+    path_text->SetForegroundColour(DESIGN_GRAY600_COLOR);
+    path_text->SetFont(::Label::Body_14);
+    path_text->SetToolTip(folder);
+
+    auto browse = new Button(m_parent, _L("Browse") + dots);
+    browse->SetStyle(ButtonStyle::Regular, ButtonType::Parameter);
+    browse->SetToolTip(tooltip);
+    browse->SetName(PRESET_BACKUP_FOLDER_KEY); // select_tab() and automation find the row by its AppConfig key
+
+    browse->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+        wxDirDialog dialog(this, _L("Choose the folder for preset backups"), from_u8(app_config->get(PRESET_BACKUP_FOLDER_KEY)),
+                           wxDD_DEFAULT_STYLE | wxDD_NEW_DIR_BUTTON);
+        if (dialog.ShowModal() != wxID_OK)
+            return;
+        app_config->set(PRESET_BACKUP_FOLDER_KEY, into_u8(dialog.GetPath()));
+        app_config->save();
+        Ops::apply_preference(PRESET_BACKUP_FOLDER_KEY);
+    });
+
+    sizer->Add(browse, 0, wxALIGN_CENTER_VERTICAL);
+    sizer->Add(path_text, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(10));
+    m_preset_backup_folder_text = path_text;
+    m_preset_backup_folder_row  = sizer;
+    return sizer;
+}
+
+wxBoxSizer* PreferencesDialog::create_item_preset_backup_now()
+{
+    const wxString tooltip = _L("Write a backup of your presets to the backup folder now, even when the automatic backup is off.");
+    wxBoxSizer    *sizer   = create_item_label(_L("Manual backup"), tooltip);
+
+    auto button = new Button(m_parent, _L("Back up now"));
+    button->SetStyle(ButtonStyle::Regular, ButtonType::Parameter);
+    button->SetToolTip(tooltip);
+
+    auto status = new wxStaticText(m_parent, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(260), -1), wxST_ELLIPSIZE_END);
+    status->SetForegroundColour(DESIGN_GRAY600_COLOR);
+    status->SetFont(::Label::Body_14);
+
+    button->Bind(wxEVT_BUTTON, [this, status](wxCommandEvent&) {
+        auto show = [](wxStaticText* text, const wxString& message) {
+            text->SetLabelText(message);
+            text->SetToolTip(message);
+        };
+        MainFrame* frame = wxGetApp().mainframe;
+        if (frame == nullptr)
+            return;
+        if (app_config->get(PRESET_BACKUP_FOLDER_KEY).empty()) {
+            show(status, _L("Choose a backup folder first."));
+            return;
+        }
+        show(status, _L("Backing up..."));
+        // The backup may end after the dialog has closed.
+        wxWeakRef<wxStaticText> weak_status(status);
+        frame->preset_backup().back_up_now([weak_status, show](const PresetBackupResult& result) {
+            if (!weak_status)
+                return;
+            switch (result.status) {
+            case PresetBackupResult::Status::Written:
+            case PresetBackupResult::Status::Unchanged:
+                // TRN %1% is the file name of the backup just written.
+                show(weak_status.get(), format_wxstr(_L("Backed up to %1%"), from_path(boost::filesystem::path(result.file).filename())));
+                break;
+            case PresetBackupResult::Status::FolderMissing:
+                show(weak_status.get(), _L("The backup folder can't be reached."));
+                break;
+            case PresetBackupResult::Status::Failed:
+                // TRN %1% is the reason the system gave, in English.
+                show(weak_status.get(), format_wxstr(_L("The backup failed: %1%"), from_u8(result.error)));
+                break;
+            }
+        });
+    });
+
+    sizer->Add(button, 0, wxALIGN_CENTER_VERTICAL);
+    sizer->Add(status, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(10));
+    return sizer;
+}
+
+void PreferencesDialog::show_preset_backup_folder()
+{
+    if (m_preset_backup_folder_text == nullptr)
+        return;
+    const wxString folder = from_u8(app_config->get(PRESET_BACKUP_FOLDER_KEY));
+    m_preset_backup_folder_text->SetLabelText(folder);
+    m_preset_backup_folder_text->SetToolTip(folder);
+    m_preset_backup_folder_row->Layout();
+}
+
 void PreferencesDialog::show_download_path()
 {
     if (m_download_path_text == nullptr)
@@ -2327,6 +2427,8 @@ wxBoxSizer* PreferencesDialog::create_own_row(wxFlexGridSizer* g_sizer, const Op
         return create_item_input(label, "", tooltip, p.key, [key = p.key](wxString) { Ops::apply_preference(key); });
     if (p.key == "download_path")
         return create_item_downloads(label, tooltip);
+    if (p.key == PRESET_BACKUP_FOLDER_KEY)
+        return create_item_preset_backup_folder(label, tooltip);
     if (p.key == "auto_slice_after_change")
         return create_item_auto_reslice(label, tooltip, tooltip_of(preference("auto_slice_change_delay_seconds")));
     if (p.key == "camera_orbit_mult")
@@ -2356,6 +2458,8 @@ void PreferencesDialog::add_rows_after(wxFlexGridSizer* g_sizer, const Ops::Pref
         // The checkbox is the saved preference; --cad turns the feature on for this run without changing it.
         if (wxGetApp().cad_feature_set_for_run())
             row->Add(run_override_label(m_parent), 0, wxALIGN_CENTER | wxLEFT, FromDIP(5));
+    } else if (p.key == PRESET_BACKUP_KEEP_KEY) {
+        g_sizer->Add(create_item_preset_backup_now());
     } else if (p.key == "mcp_port") {
         auto item_mcp_address = create_item_mcp_address(_L("Server address"),
             _L("The address agents connect to over HTTP, with the access token."));

@@ -33,6 +33,7 @@
 #include "GUI_Utils.hpp"
 #include "Event.hpp"
 #include "IdleScheduler.hpp"
+#include "PresetAutoBackup.hpp"
 #include "ProjectAutoSave.hpp"
 #include "wxExtensions.hpp"
 
@@ -170,6 +171,7 @@ class MainFrame : public DPIFrame
     wxTimer* m_reset_title_text_colour_timer{ nullptr };
     IdleScheduler         m_idle;
     ProjectAutoSave       m_auto_save;
+    PresetAutoBackup      m_preset_backup;
     bool                  m_prebuild_started{ false };
     // Loads the Prepare canvas's GL resources while its page is hidden.
     class GLResourcesPrebuild : public LazyBase
@@ -487,6 +489,8 @@ public:
     bool        prebuild_pending() const { return m_idle.pending(); }
     // Saves the project every few minutes while its preference is on; apply_settings() after a change to it.
     ProjectAutoSave& project_auto_save() { return m_auto_save; }
+    // Backs up the user presets to the folder chosen in Preferences; apply_settings() after a change to its preferences.
+    PresetAutoBackup& preset_backup() { return m_preset_backup; }
     bool        Show(bool show = true) override;
     int         get_calibration_curr_tab();
     void        select_view(const std::string& direction);

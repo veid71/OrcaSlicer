@@ -676,6 +676,12 @@ void AppConfig::set_defaults()
     if (get("auto_save_project_interval").empty())
         set("auto_save_project_interval", "5");
 
+    // Backs up the user presets to a folder of the user's choice (GUI PresetAutoBackup); off until turned on.
+    if (get("preset_backup").empty())
+        set_bool("preset_backup", false);
+    if (get("preset_backup_keep").empty())
+        set("preset_backup_keep", "10");
+
     if (get("curr_bed_type").empty()) {
         set("curr_bed_type", "1");
     }

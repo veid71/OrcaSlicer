@@ -827,6 +827,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
             Slic3r::run_backup_ui_tasks();
             });
         m_auto_save.apply_settings();
+        m_preset_backup.apply_settings();
 ;    }
     this->Bind(wxEVT_CHAR_HOOK, [this](wxKeyEvent &evt) {
 #ifdef __APPLE__
@@ -1388,6 +1389,7 @@ void MainFrame::shutdown()
         wxGetApp().stop_automation();
     m_idle.stop();
     m_auto_save.stop();
+    m_preset_backup.stop();
     if (ProjectPanel* project = ProjectPanel::if_built())
         project->shutdown();
     m_plugin_pages->shutdown();

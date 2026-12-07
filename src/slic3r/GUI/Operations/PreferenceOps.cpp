@@ -14,6 +14,7 @@
 #include "slic3r/GUI/Mcp/McpOptions.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/Preferences.hpp"
+#include "slic3r/GUI/PresetAutoBackup.hpp"
 #include "slic3r/GUI/ProjectAutoSave.hpp"
 #include "slic3r/GUI/WebViewDialog.hpp"
 #include "slic3r/plugin/host/PluginPages.hpp"
@@ -228,6 +229,24 @@ std::vector<Preference> build_table()
                {L("If enabled, saved projects store the absolute path to imported source files (STEP/STL/...), so "
                   "\"Reload from disk\" still works when the source file is kept in a different folder than the project. "
                   "If disabled, only the filename is stored, which keeps projects portable and avoids embedding absolute paths.")});
+
+    //// FILES > Preset backup
+    t.section(kFiles, L("Preset backup"));
+    t.checkbox(PRESET_BACKUP_KEY, L("Back up my presets"),
+               {L("Write a zip of your own printer, filament and process presets to the backup folder, such as a folder on "
+                  "a network drive, a short while after you save, rename or delete one of them. System presets are not "
+                  "included."),
+                L("To restore, choose a backup in File > Import > Import Configs, or unzip it and import the .json files "
+                  "you need.")});
+    Preference& backup_folder = t.text(PRESET_BACKUP_FOLDER_KEY, L("Backup folder"),
+                                       {L("The folder the preset backups are written to. A mapped network drive or a network "
+                                          "path such as \\\\server\\share works.")});
+    backup_folder.own_row     = true; // a folder picker, with the Back up now button
+    backup_folder.folder      = true;
+    Preference& backup_keep = t.number(PRESET_BACKUP_KEEP_KEY, L("Backups to keep"), PRESET_BACKUP_KEEP_MIN, PRESET_BACKUP_KEEP_MAX,
+                                       {L("The number of preset backups kept in the backup folder. Older backups are deleted; "
+                                          "other files in the folder are never touched.")});
+    backup_keep.fallback    = std::to_string(PRESET_BACKUP_KEEP_DEFAULT);
 
     //// FILES > Recent files
     t.section(kFiles, L("Recent files"));
@@ -914,6 +933,13 @@ void apply_preference(const std::string& key)
     } else if (key == AUTO_SAVE_PROJECT_KEY || key == AUTO_SAVE_PROJECT_INTERVAL_KEY) {
         if (app.mainframe != nullptr)
             app.mainframe->project_auto_save().apply_settings();
+    } else if (key == PRESET_BACKUP_KEY || key == PRESET_BACKUP_FOLDER_KEY || key == PRESET_BACKUP_KEEP_KEY) {
+        if (app.mainframe != nullptr)
+            app.mainframe->preset_backup().apply_settings();
+        if (key == PRESET_BACKUP_FOLDER_KEY)
+            for (wxWindow* window : wxTopLevelWindows)
+                if (auto* dialog = dynamic_cast<PreferencesDialog*>(window))
+                    dialog->show_preset_backup_folder();
     } else if (key == "download_path") {
         // The open Preferences dialog shows the folder in its row. Its Browse button is what reaches it: a call that
         // writes the folder cannot run while the dialog, which is modal, is open.
