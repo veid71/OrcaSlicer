@@ -5059,6 +5059,10 @@ void TabFilament::build()
             on_value_change(opt_key, value);
         };
 
+        // Orca: per-filament first layer settings
+        optgroup = page->new_optgroup(L("First layer"), L"param_layer_height");
+        optgroup->append_single_option_line("filament_first_layer_z_offset");
+
         //BBS
         optgroup = page->new_optgroup(L("Volumetric speed limitation"), L"param_volumetric_speed");
         optgroup->append_single_option_line("filament_adaptive_volumetric_speed", "material_volumetric_speed_limitation#adaptive-volumetric-speed", 0);

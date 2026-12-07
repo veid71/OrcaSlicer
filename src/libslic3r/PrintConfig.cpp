@@ -3817,6 +3817,17 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloats { 15. });
 
+    def = this->add("filament_first_layer_z_offset", coFloats);
+    def->label = L("First layer Z offset");
+    def->tooltip = L("Raises (positive) or lowers (negative) the nozzle while this filament prints the first layer, "
+                     "on top of the printer's Z offset. A positive value leaves a larger gap to the bed and squishes "
+                     "the first layer less, which suits filaments such as PETG or TPU. Layers above the first are not affected.");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->min = -0.5;
+    def->max = 0.5;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloats { 0. });
+
     def = this->add("filament_cooling_before_tower", coFloats);
     def->label = L("Wipe tower cooling");
     def->tooltip = L("Temperature drop before entering the wipe tower.");

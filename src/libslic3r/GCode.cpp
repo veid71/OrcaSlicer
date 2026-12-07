@@ -1151,6 +1151,8 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         double current_z = gcodegen.writer().get_position().z();
         if (z == -1.) // in case no specific z was provided, print at current_z pos
             z = current_z;
+        else // Orca: on the first layer the tower is raised by the current filament's first layer Z offset, as the layer is.
+            z += gcodegen.m_first_layer_filament_z_offset;
         // Orca: wipe_tower_no_sparse_layers crash guard. With sparse layers skipped the tower is
         // compacted far below the object, so descending to it is only safe once the nozzle is parked
         // over the tower - which is what the is_finish_first travel above does. Otherwise the nozzle
@@ -1714,6 +1716,9 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             if (gcodegen.m_last_extrusion_raised && gcodegen.m_nominal_z > 0. && !gcodegen.config().belt_printer.value &&
                 z > gcodegen.m_nominal_z + EPSILON)
                 z = gcodegen.m_nominal_z;
+        } else {
+            // Orca: on the first layer the tower is raised by the current filament's first layer Z offset, as the layer is.
+            z += gcodegen.m_first_layer_filament_z_offset;
         }
 
         const bool needs_toolchange = gcodegen.writer().need_toolchange(new_extruder_id);
@@ -6960,7 +6965,7 @@ LayerResult GCode::process_layer(
     const LiftType auto_lift_type = lift_type_in_place(ZHopType(FILAMENT_CONFIG(z_hop_types)));
 
     // BBS: don't use lazy_raise when enable spiral vase
-    gcode += this->change_layer(print_z);  // this will increase m_layer_index
+    gcode += this->change_layer(print_z, first_layer);  // this will increase m_layer_index
     update_layer_related_config(m_layer_index);
     update_placeholder_parser_with_variant_params();
     m_layer = &layer;
@@ -8753,14 +8758,37 @@ std::string GCode::preamble()
 }
 
 // called by GCode::process_layer()
-std::string GCode::change_layer(coordf_t print_z)
+double GCode::first_layer_filament_z_offset(unsigned int filament_id) const
+{
+    if (!m_first_layer_z_offset_active || m_config.filament_first_layer_z_offset.empty())
+        return 0.;
+    return m_config.filament_first_layer_z_offset.get_at(filament_id);
+}
+
+void GCode::apply_first_layer_filament_z_offset(unsigned int filament_id)
+{
+    const double offset = this->first_layer_filament_z_offset(filament_id);
+    if (is_approx(offset, m_first_layer_filament_z_offset))
+        return;
+    // The next travel to an extrusion moves the new tool to its own first layer height, the same lazy
+    // move change_layer() relies on.
+    m_nominal_z += offset - m_first_layer_filament_z_offset;
+    m_first_layer_filament_z_offset = offset;
+    m_need_change_layer_lift_z      = true;
+}
+
+std::string GCode::change_layer(coordf_t print_z, bool first_layer)
 {
     std::string gcode;
     if (m_layer_count > 0)
         // Increment a progress bar indicator.
         gcode += m_writer.update_progress(++ m_layer_index, m_layer_count);
+    // Orca: the filament first layer Z offset raises the nozzle on the physical first layer only. A belt printer's
+    // layers are slices along the tilted belt rather than heights above a bed, so it has no such layer to raise.
+    m_first_layer_z_offset_active   = first_layer && !m_config.belt_printer.value;
+    m_first_layer_filament_z_offset = m_writer.filament() != nullptr ? this->first_layer_filament_z_offset(m_writer.filament()->id()) : 0.;
     //BBS
-    coordf_t z = print_z + m_config.z_offset.value;  // in unscaled coordinates
+    coordf_t z = print_z + m_config.z_offset.value + m_first_layer_filament_z_offset;  // in unscaled coordinates
     if (FILAMENT_CONFIG(retract_when_changing_layer) && m_writer.will_move_z(z)) {
         LiftType lift_type = this->to_lift_type(ZHopType(FILAMENT_CONFIG(z_hop_types)));
         //BBS: force to use SpiralLift when change layer if lift type is auto
@@ -11718,6 +11746,8 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
     int new_extruder_id = get_extruder_id(new_filament_id);
     if (!m_writer.need_toolchange(new_filament_id))
         return "";
+    // Orca: on the first layer the next tool prints at its own filament first layer Z offset.
+    this->apply_first_layer_filament_z_offset(new_filament_id);
     // Orca: the tool that printed the outer wall retracts for the tool change; the next tool did not print it.
     m_retract_after_last_path = false;
 

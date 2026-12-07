@@ -1341,3 +1341,116 @@ TEST_CASE("Pause heights read semicolon separated values with a decimal point or
     REQUIRE(PrintObject::parse_pause_heights("", heights));
     CHECK(heights.empty());
 }
+
+namespace {
+
+// Distinct Z of the extrusions of each tool (selected by T commands), lowest first.
+std::map<int, std::vector<double>> extrusion_z_by_tool(const std::string &gcode)
+{
+    std::map<int, std::set<double>> z_by_tool;
+    int                             tool = 0;
+    GCodeReader                     reader;
+    reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string cmd(line.cmd());
+        if (cmd.size() >= 2 && cmd[0] == 'T' && std::isdigit((unsigned char) cmd[1]))
+            tool = std::stoi(cmd.substr(1));
+        else if (line.extruding(self) && line.dist_XY(self) > 0.)
+            // Rounded to the micrometre so that equal heights collapse into one entry.
+            z_by_tool[tool].insert(std::round(double(self.z()) * 1000.) / 1000.);
+    });
+    std::map<int, std::vector<double>> out;
+    for (const auto &[t, zs] : z_by_tool)
+        out[t] = std::vector<double>(zs.begin(), zs.end());
+    return out;
+}
+
+std::vector<double> all_extrusion_z(const std::string &gcode)
+{
+    std::set<double> all;
+    for (const auto &[tool, zs] : extrusion_z_by_tool(gcode))
+        all.insert(zs.begin(), zs.end());
+    return std::vector<double>(all.begin(), all.end());
+}
+
+// 0.2 mm layers on a printer with a 0.1 mm Z offset: the first layer prints at Z 0.3, the second at Z 0.5.
+DynamicPrintConfig first_layer_z_offset_config(unsigned int filaments, std::initializer_list<ConfigBase::SetDeserializeItem> extra)
+{
+    DynamicPrintConfig config = Test::multifilament_config(filaments, {
+        { "layer_height",               0.2 },
+        { "initial_layer_print_height", 0.2 },
+        { "z_offset",                   0.1 },
+        { "skirt_loops",                1 },
+        { "brim_type",                  "outer_only" },
+        { "brim_width",                 3 },
+        { "enable_prime_tower",         false },
+    });
+    config.set_deserialize_strict(extra);
+    return config;
+}
+
+} // namespace
+
+TEST_CASE("The filament first layer Z offset raises the first layer only", "[GCode][FirstLayerZOffset]")
+{
+    const std::vector<double> zs = all_extrusion_z(Test::slice({ Test::cube(20) },
+        first_layer_z_offset_config(1, { { "filament_first_layer_z_offset", "0.05" } })));
+    REQUIRE(zs.size() >= 2);
+    // Skirt, brim and object all print at layer height + printer Z offset + filament offset.
+    CHECK_THAT(zs[0], Catch::Matchers::WithinAbs(0.2 + 0.1 + 0.05, 1e-6));
+    // The second layer is back at 2 x layer height + printer Z offset.
+    CHECK_THAT(zs[1], Catch::Matchers::WithinAbs(2 * 0.2 + 0.1, 1e-6));
+}
+
+TEST_CASE("Each filament on the first layer prints at its own first layer Z offset", "[GCode][FirstLayerZOffset]")
+{
+    // Walls, skirt and brim on filament 1; infill and surfaces, the whole bottom included, on filament 2.
+    const std::map<int, std::vector<double>> z_by_tool = extrusion_z_by_tool(Test::slice({ Test::cube(20) },
+        first_layer_z_offset_config(2, {
+            { "filament_first_layer_z_offset", "0.05,0.1" },
+            { "sparse_infill_filament_id",     2 },
+            { "internal_solid_filament_id",    2 },
+            { "top_surface_filament_id",       2 },
+            { "bottom_surface_filament_id",    2 },
+        })));
+    REQUIRE(z_by_tool.count(0) == 1);
+    REQUIRE(z_by_tool.count(1) == 1);
+    const std::vector<double> &tool0 = z_by_tool.at(0);
+    const std::vector<double> &tool1 = z_by_tool.at(1);
+    REQUIRE(tool0.size() >= 2);
+    REQUIRE(tool1.size() >= 2);
+    CHECK_THAT(tool0[0], Catch::Matchers::WithinAbs(0.2 + 0.1 + 0.05, 1e-6));
+    CHECK_THAT(tool1[0], Catch::Matchers::WithinAbs(0.2 + 0.1 + 0.1, 1e-6));
+    CHECK_THAT(tool0[1], Catch::Matchers::WithinAbs(2 * 0.2 + 0.1, 1e-6));
+    CHECK_THAT(tool1[1], Catch::Matchers::WithinAbs(2 * 0.2 + 0.1, 1e-6));
+}
+
+TEST_CASE("The filament first layer Z offset raises only the first raft layer", "[GCode][FirstLayerZOffset]")
+{
+    const auto raft_z = [](const char *offset) {
+        return all_extrusion_z(Test::slice({ Test::cube(20) },
+            first_layer_z_offset_config(1, { { "raft_layers", 2 }, { "filament_first_layer_z_offset", offset } })));
+    };
+    const std::vector<double> baseline = raft_z("0");
+    const std::vector<double> raised   = raft_z("0.05");
+    REQUIRE(baseline.size() >= 2);
+    REQUIRE(raised.size() == baseline.size());
+    CHECK_THAT(baseline[0], Catch::Matchers::WithinAbs(0.2 + 0.1, 1e-6));
+    CHECK_THAT(raised[0], Catch::Matchers::WithinAbs(baseline[0] + 0.05, 1e-6));
+    for (size_t i = 1; i < baseline.size(); ++i)
+        CHECK_THAT(raised[i], Catch::Matchers::WithinAbs(baseline[i], 1e-6));
+}
+
+TEST_CASE("A zero filament first layer Z offset leaves the G-code unchanged", "[GCode][FirstLayerZOffset]")
+{
+    // A config that never names the key against one setting it to 0 for both filaments, on a first layer
+    // with a tool change.
+    DynamicPrintConfig without_key = first_layer_z_offset_config(2, { { "bottom_surface_filament_id", 2 }, { "sparse_infill_filament_id", 2 } });
+    without_key.erase("filament_first_layer_z_offset");
+    REQUIRE_FALSE(without_key.has("filament_first_layer_z_offset"));
+    const std::string baseline = strip_run_specific_lines(Test::slice({ Test::cube(20) }, without_key));
+
+    DynamicPrintConfig zero = first_layer_z_offset_config(2, { { "bottom_surface_filament_id", 2 }, { "sparse_infill_filament_id", 2 } });
+    zero.set_deserialize_strict({ { "filament_first_layer_z_offset", "0,0" } });
+    const std::string with_zero = strip_run_specific_lines(Test::slice({ Test::cube(20) }, zero));
+    CHECK(with_zero == baseline);
+}

@@ -560,7 +560,13 @@ protected:
     void            set_extruders(const std::vector<unsigned int> &extruder_ids);
     std::string     preamble();
     // BBS
-    std::string     change_layer(coordf_t print_z);
+    // first_layer: print_z is the physical first layer, where the filament first layer Z offset applies.
+    std::string     change_layer(coordf_t print_z, bool first_layer = false);
+    // Orca: the filament's first layer Z offset (filament_first_layer_z_offset) while the physical first layer
+    // is printed, 0 on every other layer and on belt printers.
+    double          first_layer_filament_z_offset(unsigned int filament_id) const;
+    // Orca: moves the layer Z (m_nominal_z) to the offset of the filament about to print on the first layer.
+    void            apply_first_layer_filament_z_offset(unsigned int filament_id);
     // Bedslinger model: derive the Y-axis acceleration limit from the machine force/bed-mass config
     // and the mass already printed. Yields the min machine Y acceleration when the A2L config keys are
     // unset (i.e. every existing printer), so it is inert for them.
@@ -981,6 +987,10 @@ protected:
     double   m_sub_layer_flow_ratio = 0.0;
     double   m_sub_layer_height     = 0.0;
     bool m_need_change_layer_lift_z = false;
+    // Orca: the physical first layer is being printed, so filament_first_layer_z_offset applies.
+    bool   m_first_layer_z_offset_active = false;
+    // Orca: the filament first layer Z offset included in m_nominal_z, 0 outside the first layer.
+    double m_first_layer_filament_z_offset = 0.;
     int m_start_gcode_filament = -1;
     std::string m_filament_instances_code;
 
