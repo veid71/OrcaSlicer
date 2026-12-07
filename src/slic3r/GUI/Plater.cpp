@@ -9148,8 +9148,6 @@ static void confirm_file_post_process_scripts(wxWindow *parent, const std::strin
         remove_post_process_scripts(*config);
 }
 
-// After the settings of a project or a G-code were loaded into the presets: size the per-filament project
-// lists to the loaded filament count, and drop state only a connected printer may set.
 // Opening a project with the selected printer kept (LoadStrategy::KeepPrinter): the plates keep their names, locks and
 // the settings that suit any printer, and lose their sliced results, which were made for the project's printer. The
 // objects move with their plates onto the selected printer's plate grid, keeping their place around each bed centre.
@@ -9209,6 +9207,8 @@ static void prepare_keep_printer_plates(PlateDataPtrs& plates, Model& model, con
         }
 }
 
+// After the settings of a project or a G-code were loaded into the presets: size the per-filament project
+// lists to the loaded filament count, and drop state only a connected printer may set.
 static void sync_loaded_project_filament_config(DynamicConfig& proj_cfg)
 {
     ConfigOptionStrings* filament_color = proj_cfg.opt<ConfigOptionStrings>("filament_colour");
@@ -17009,6 +17009,7 @@ int Plater::new_project(Ops::Prompts prompts, bool silent, const wxString& proje
 }
 
 LoadType determine_load_type(std::string filename, std::string override_setting = "");
+static std::string other_printer_of_project(const fs::path& file);
 LoadType choose_project_load_type(const fs::path& file, const std::string& display_name, const std::string& override_setting = "");
 
 // BBS: FIXME, missing resotre logic
@@ -17051,6 +17052,7 @@ void Plater::load_project(wxString const& filename2,
     auto path     = into_path(filename);
 
     auto strategy = LoadStrategy::LoadModel | LoadStrategy::LoadConfig;
+    bool geometry_of_other_printer = false;
     if (originfile == "<silence>") {
         strategy = strategy | LoadStrategy::Silence;
     } else if (originfile == "<loadall>") {
@@ -17062,12 +17064,17 @@ void Plater::load_project(wxString const& filename2,
     } else {
         switch (choose_project_load_type(into_path(filename), filename.ToStdString())) {
             case LoadType::OpenProject: break; // Do nothing
-            case LoadType::LoadGeometry:; strategy = LoadStrategy::LoadModel; break;
+            case LoadType::LoadGeometry:
+                strategy = LoadStrategy::LoadModel;
+                geometry_of_other_printer = !other_printer_of_project(path).empty();
+                break;
             case LoadType::KeepPrinter: strategy = strategy | LoadStrategy::KeepPrinter; break;
             default: return; // User cancelled
         }
     }
-    const bool keep_printer = strategy & LoadStrategy::KeepPrinter;
+    // A project made for another printer, opened with this printer kept or as geometry only, is a new project named after
+    // its file: Save asks where to save it, so the file made for the other printer is not overwritten.
+    const bool keep_printer = (strategy & LoadStrategy::KeepPrinter) || geometry_of_other_printer;
     bool load_restore = strategy & LoadStrategy::Restore;
 
     std::optional<Plater::TakeSnapshot> snapshot;
@@ -17109,6 +17116,9 @@ void Plater::load_project(wxString const& filename2,
     // The import was cancelled or failed before the project was replaced.
     if (!snapshot)
         return;
+    // Also where loading fell back to the geometry, which leaves the published flag unset
+    if (keep_printer)
+        loaded_published = true;
 
     reset_project_dirty_initial_presets();
     update_project_dirty_from_presets();
@@ -19942,7 +19952,10 @@ LoadType choose_project_load_type(const fs::path& file, const std::string& displ
     if (behaviour != OPTION_PROJECT_LOAD_BEHAVIOUR_LOAD_GEOMETRY) {
         const std::string other_printer = other_printer_of_project(file);
         if (!other_printer.empty()) {
-            const std::string action = app_config.get(SETTING_OTHER_PRINTER_PROJECT);
+            // Asked to ask (objects are on the plate, or asking is the user's setting): a remembered choice would
+            // replace the scene without the question
+            const std::string action = behaviour == OPTION_PROJECT_LOAD_BEHAVIOUR_ALWAYS_ASK ? std::string() :
+                                                                                               app_config.get(SETTING_OTHER_PRINTER_PROJECT);
             if (action == OPTION_OTHER_PRINTER_PROJECT_OPEN)
                 return LoadType::OpenProject;
             if (action == OPTION_OTHER_PRINTER_PROJECT_KEEP_PRINTER)
