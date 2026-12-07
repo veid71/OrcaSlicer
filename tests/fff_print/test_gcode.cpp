@@ -1428,6 +1428,24 @@ TEST_CASE("Each filament on the first layer prints at its own first layer Z offs
     CHECK_THAT(tool1[1], Catch::Matchers::WithinAbs(2 * 0.2 + 0.1, 1e-6));
 }
 
+TEST_CASE("The prime tower purges each filament at its own first layer Z offset", "[GCode][FirstLayerZOffset]")
+{
+    // Filament 1 prints the walls at offset 0.05, filament 2 the infill and surfaces at 0.1, with a prime tower.
+    const std::map<int, std::vector<double>> z_by_tool = extrusion_z_by_tool(Test::slice({ Test::cube(20) },
+        first_layer_z_offset_config(2, {
+            { "enable_prime_tower",            true },
+            { "filament_first_layer_z_offset", "0.05,0.1" },
+            { "sparse_infill_filament_id",     2 },
+            { "internal_solid_filament_id",    2 },
+            { "top_surface_filament_id",       2 },
+            { "bottom_surface_filament_id",    2 },
+        })));
+    REQUIRE(z_by_tool.count(1) == 1);
+    REQUIRE_FALSE(z_by_tool.at(1).empty());
+    // Filament 2's lowest extrusion, its purge on the tower included, is at its own first layer height.
+    CHECK_THAT(z_by_tool.at(1).front(), Catch::Matchers::WithinAbs(0.2 + 0.1 + 0.1, 1e-6));
+}
+
 TEST_CASE("The filament first layer Z offset raises only the first raft layer", "[GCode][FirstLayerZOffset]")
 {
     const auto raft_z = [](const char *offset) {

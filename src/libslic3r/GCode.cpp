@@ -1151,8 +1151,9 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         double current_z = gcodegen.writer().get_position().z();
         if (z == -1.) // in case no specific z was provided, print at current_z pos
             z = current_z;
-        else // Orca: on the first layer the tower is raised by the current filament's first layer Z offset, as the layer is.
-            z += gcodegen.m_first_layer_filament_z_offset;
+        else // Orca: on the first layer the tower is raised by the first layer Z offset of the filament it purges, as the layer is.
+            z += new_filament_id != -1 ? gcodegen.first_layer_filament_z_offset(unsigned(new_filament_id)) :
+                                         gcodegen.m_first_layer_filament_z_offset;
         // Orca: wipe_tower_no_sparse_layers crash guard. With sparse layers skipped the tower is
         // compacted far below the object, so descending to it is only safe once the nozzle is parked
         // over the tower - which is what the is_finish_first travel above does. Otherwise the nozzle
@@ -1717,8 +1718,9 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
                 z > gcodegen.m_nominal_z + EPSILON)
                 z = gcodegen.m_nominal_z;
         } else {
-            // Orca: on the first layer the tower is raised by the current filament's first layer Z offset, as the layer is.
-            z += gcodegen.m_first_layer_filament_z_offset;
+            // Orca: on the first layer the tower is raised by the first layer Z offset of the filament it purges, as the layer is.
+            z += new_extruder_id != -1 ? gcodegen.first_layer_filament_z_offset(unsigned(new_extruder_id)) :
+                                         gcodegen.m_first_layer_filament_z_offset;
         }
 
         const bool needs_toolchange = gcodegen.writer().need_toolchange(new_extruder_id);
@@ -4625,7 +4627,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
             config.set_key_value("nozzle_diameter_at_nozzle_id", new ConfigOptionFloats(get_nozzle_diameters_by_nozzle_id(group_result.get())));
             config.set_key_value("nozzle_volume_types", new ConfigOptionStrings(get_nozzle_volume_types_by_nozzle_id(group_result.get())));
             config.set_key_value("layer_num", new ConfigOptionInt(m_layer_index));
-            config.set_key_value("layer_z", new ConfigOptionFloat(m_writer.get_position().z() - m_config.z_offset.value));
+            config.set_key_value("layer_z", new ConfigOptionFloat(m_writer.get_position().z() - m_config.z_offset.value - m_first_layer_filament_z_offset));
             config.set_key_value("max_layer_z", new ConfigOptionFloat(m_max_layer_z));
             std::string filament_start_gcode = this->placeholder_parser_process("filament_start_gcode", print.config().filament_start_gcode.get_at(initial_non_support_extruder_id), initial_non_support_extruder_id,&config);
             file.writeln(filament_start_gcode);
@@ -5073,7 +5075,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         DynamicConfig config;
         config.set_key_value("layer_num", new ConfigOptionInt(m_layer_index));
         //BBS
-        config.set_key_value("layer_z",   new ConfigOptionFloat(m_writer.get_position()(2) - m_config.z_offset.value));
+        config.set_key_value("layer_z",   new ConfigOptionFloat(m_writer.get_position()(2) - m_config.z_offset.value - m_first_layer_filament_z_offset));
         config.set_key_value("max_layer_z", new ConfigOptionFloat(m_max_layer_z));
         config.set_key_value("nozzle_diameter_at_nozzle_id", new ConfigOptionFloats(get_nozzle_diameters_by_nozzle_id(group_result.get())));
         config.set_key_value("nozzle_volume_types", new ConfigOptionStrings(get_nozzle_volume_types_by_nozzle_id(group_result.get())));
@@ -11746,7 +11748,9 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
     int new_extruder_id = get_extruder_id(new_filament_id);
     if (!m_writer.need_toolchange(new_filament_id))
         return "";
-    // Orca: on the first layer the next tool prints at its own filament first layer Z offset.
+    // Orca: on the first layer the next tool prints at its own filament first layer Z offset. The writer stays at the old
+    // tool's height until the next move, so layer_z for the custom G-code below takes off the old tool's offset.
+    const double writer_filament_z_offset = m_first_layer_filament_z_offset;
     this->apply_first_layer_filament_z_offset(new_filament_id);
     // Orca: the tool that printed the outer wall retracts for the tool change; the next tool did not print it.
     m_retract_after_last_path = false;
@@ -11801,7 +11805,7 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
             // Process the filament_start_gcode for the filament.
             DynamicConfig config;
             config.set_key_value("layer_num", new ConfigOptionInt(m_layer_index));
-            config.set_key_value("layer_z", new ConfigOptionFloat(this->writer().get_position().z() - m_config.z_offset.value));
+            config.set_key_value("layer_z", new ConfigOptionFloat(this->writer().get_position().z() - m_config.z_offset.value - writer_filament_z_offset));
             config.set_key_value("max_layer_z", new ConfigOptionFloat(m_max_layer_z));
             config.set_key_value("filament_extruder_id", new ConfigOptionInt(int(new_filament_id)));
             {
@@ -11850,7 +11854,7 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
         if (! filament_end_gcode.empty()) {
             DynamicConfig config;
             config.set_key_value("layer_num", new ConfigOptionInt(m_layer_index));
-            config.set_key_value("layer_z",   new ConfigOptionFloat(m_writer.get_position().z() - m_config.z_offset.value));
+            config.set_key_value("layer_z",   new ConfigOptionFloat(m_writer.get_position().z() - m_config.z_offset.value - writer_filament_z_offset));
             config.set_key_value("max_layer_z", new ConfigOptionFloat(m_max_layer_z));
             config.set_key_value("filament_extruder_id", new ConfigOptionInt(int(get_extruder_id(old_filament_id))));
             if (!m_filament_instances_code.empty()) {
@@ -12205,7 +12209,7 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
         // Process the filament_start_gcode for the new filament.
         DynamicConfig config;
         config.set_key_value("layer_num", new ConfigOptionInt(m_layer_index));
-        config.set_key_value("layer_z", new ConfigOptionFloat(this->writer().get_position().z() - m_config.z_offset.value));
+        config.set_key_value("layer_z", new ConfigOptionFloat(this->writer().get_position().z() - m_config.z_offset.value - writer_filament_z_offset));
         config.set_key_value("max_layer_z", new ConfigOptionFloat(m_max_layer_z));
         config.set_key_value("filament_extruder_id", new ConfigOptionInt(int(new_filament_id)));
         if (toolchange_temp_override > 0) {
