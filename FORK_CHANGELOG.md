@@ -43,6 +43,9 @@ Reviewed everything added since round 9. Fixed:
   height right after the tower), and after a Type 2 tower the nozzle stays at the new filament's height.
 
 - **Third re-check:** no bugs; a code comment corrected. The bug hunt has converged again.
+- **Test fix:** the new prime tower test placed the tower partly off the test printer's bed, so the slice failed
+  before the tower code ran. It now sets a 200 x 200 bed and a tower position, and a second test covers the Type 1
+  tower.
 
 Left for later (all low): see FORK_TODO.md, "round 10".
 

@@ -1428,22 +1428,44 @@ TEST_CASE("Each filament on the first layer prints at its own first layer Z offs
     CHECK_THAT(tool1[1], Catch::Matchers::WithinAbs(2 * 0.2 + 0.1, 1e-6));
 }
 
-TEST_CASE("The prime tower purges each filament at its own first layer Z offset", "[GCode][FirstLayerZOffset]")
+// Filament 1 prints the walls at offset 0.05, filament 2 the infill and surfaces at 0.1, with a prime tower of
+// `tower_type` beside the cube on a 200 x 200 bed.
+static std::map<int, std::vector<double>> first_layer_z_offset_tower_z_by_tool(const char *tower_type)
 {
-    // Filament 1 prints the walls at offset 0.05, filament 2 the infill and surfaces at 0.1, with a prime tower.
-    const std::map<int, std::vector<double>> z_by_tool = extrusion_z_by_tool(Test::slice({ Test::cube(20) },
+    return extrusion_z_by_tool(Test::slice({ Test::cube(20) },
         first_layer_z_offset_config(2, {
             { "enable_prime_tower",            true },
+            { "wipe_tower_type",               tower_type },
+            { "prime_tower_width",             35 },
+            { "wipe_tower_x",                  120 },
+            { "wipe_tower_y",                  120 },
+            { "printable_area",                "0x0,200x0,200x200,0x200" },
             { "filament_first_layer_z_offset", "0.05,0.1" },
             { "sparse_infill_filament_id",     2 },
             { "internal_solid_filament_id",    2 },
             { "top_surface_filament_id",       2 },
             { "bottom_surface_filament_id",    2 },
         })));
+}
+
+TEST_CASE("The prime tower purges each filament at its own first layer Z offset", "[GCode][FirstLayerZOffset]")
+{
+    const std::map<int, std::vector<double>> z_by_tool = first_layer_z_offset_tower_z_by_tool("type2");
     REQUIRE(z_by_tool.count(1) == 1);
     REQUIRE_FALSE(z_by_tool.at(1).empty());
     // Filament 2's lowest extrusion, its purge on the tower included, is at its own first layer height.
     CHECK_THAT(z_by_tool.at(1).front(), Catch::Matchers::WithinAbs(0.2 + 0.1 + 0.1, 1e-6));
+}
+
+TEST_CASE("With a Type1 prime tower the incoming filament prints the first layer at its own Z offset", "[GCode][FirstLayerZOffset]")
+{
+    // The Type1 tower purges at the height the nozzle is at, the outgoing filament's; the part follows the filament.
+    const std::map<int, std::vector<double>> z_by_tool = first_layer_z_offset_tower_z_by_tool("type1");
+    REQUIRE(z_by_tool.count(1) == 1);
+    const std::vector<double> &tool1 = z_by_tool.at(1);
+    REQUIRE_FALSE(tool1.empty());
+    CHECK(tool1.front() >= 0.2 + 0.1 + 0.05 - 1e-6);
+    CHECK(std::any_of(tool1.begin(), tool1.end(), [](double z) { return std::abs(z - (0.2 + 0.1 + 0.1)) < 1e-6; }));
 }
 
 TEST_CASE("The filament first layer Z offset raises only the first raft layer", "[GCode][FirstLayerZOffset]")
