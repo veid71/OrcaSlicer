@@ -11,6 +11,29 @@ same as upstream's.
 
 Nothing at the moment.
 
+## 2026-12-07: bug hunt, round 10
+
+Reviewed everything added since round 9. Fixed:
+
+- **Preset backup** (b23db37ae): with no user presets (a new PC, an unreadable folder) nothing is written and no
+  backup deleted, where an empty zip used to rotate real backups out; the zip is read back before it counts as a
+  backup, so a full disk or dropped network share can't leave a broken "newest" backup; the backup just written is
+  never pruned when the clock steps back (daylight saving time); a backup that can't start no longer leaves
+  Preferences on "Backing up...".
+- **Setup script** (acebf5c0a): doesn't reinstall Visual Studio on every run, builds with VS 2022 even where a newer
+  Visual Studio is installed, and explains a failed update of the folder.
+- **Print log** (1141bd2c6): a finished print is matched to the printer it was sent to, so two plates of one project
+  on two printers aren't mixed up; the plate's settings are taken when the print is sent, not when the upload ends;
+  "Use these settings" skips per-nozzle-variant settings that wouldn't fit the preset; impossible print durations from
+  a printer are ignored.
+- **Keep my printer** (4269a299e): a remembered choice no longer replaces the plate's objects without asking where
+  Orca is set to ask; "Geometry only" from File > Open opens a new project, so Save doesn't overwrite the other
+  printer's file.
+- **First layer Z offset** (a63e6cbf3): the prime tower purges each filament at its own first layer offset;
+  `layer_z` in filament and tool change G-code no longer includes the offset.
+
+Left for later (all low): see FORK_TODO.md, "round 10".
+
 ## 2026-12-07: building on your own PC
 
 - **`scripts/fork_setup_windows.ps1`**: one command in PowerShell sets up a Windows PC to build the fork. It installs

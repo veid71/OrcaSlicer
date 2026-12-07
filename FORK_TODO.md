@@ -68,3 +68,17 @@ Changing them changes how every print starts, so check them against the printer'
 |---|---|
 | Odd-even walls in other slicers | The odd-even wall order is stored as a new value of the upstream key `wall_sequence` ("odd-even wall"). Upstream Orca, Bambu Studio and QidiStudio don't know the value and fall back to inner/outer walls (upstream Orca shows a substitution notice). A separate boolean key would let old readers ignore it, but existing presets and projects saved with "odd-even wall" would then need migrating. |
 | `loop_sequence` names | Its serialized names ("inner wall/outer wall", ...) differ from its `enum_values` ("inward/outward", ...); the GUI works by index, but a profile written with the `enum_values` names would not parse. Align them once it is clear which names existing presets use. |
+
+## Left open from the bug hunt, round 10 (all low)
+
+- Preset backup: two PCs sharing one backup folder prune each other's backups. Put the computer's name in the file
+  name, or say "one folder per computer" in the tooltip.
+- Profile-update report: the changes are kept in memory only; if Orca closes before "Show changes" is clicked, they
+  are never shown. Keep the pending report on disk.
+- First layer Z offset with mixed-colour sub-layers: the sub-layer heights don't include the printer or filament
+  offset (the printer offset was already missing before the feature).
+- First layer Z offset: no warning when first layer height + printer Z offset + filament offset is at or below 0.
+- Keep my printer: mixed/virtual filament slots of the project become plain slots without a notice; projects older
+  than 1.5.9 skip the old plate-size correction.
+- Print result prompt: an end macro that resets the file straight after the end (Klipper's SDCARD_RESET_FILE) can
+  make Moonraker report only "standby", and no prompt shows.
