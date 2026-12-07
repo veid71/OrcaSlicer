@@ -11,6 +11,14 @@ same as upstream's.
 
 Nothing at the moment.
 
+## 2026-12-07: building on your own PC
+
+- **`scripts/fork_setup_windows.ps1`**: one command in PowerShell sets up a Windows PC to build the fork. It installs
+  Git, CMake, Perl and the Visual Studio 2022 C++ build tools, clones the fork into `C:\OrcaSlicer` (or updates it),
+  and builds the dependencies and OrcaSlicer into `C:\OrcaSlicer\build\OrcaSlicer`. Later builds only recompile
+  what changed.
+- The GitHub Windows build no longer runs for pushes that only change `.md` files or that script.
+
 ## 2026-12-07: seven more features
 
 - **Test fix:** the "a zero first layer Z offset changes nothing" test compared the whole G-code, including the
