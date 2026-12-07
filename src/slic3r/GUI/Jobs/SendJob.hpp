@@ -23,6 +23,7 @@ class SendJob : public Job
 {
     PrintPrepareData    job_data;
     std::string         m_dev_id;
+    std::string         m_sent_settings; // sent_print_settings() of the plate sent, taken in prepare()
     bool                m_job_finished{ false };
     bool                m_lifecycle_started{ false };
     bool                m_lifecycle_finished{ false };

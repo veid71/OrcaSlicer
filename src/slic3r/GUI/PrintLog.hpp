@@ -28,9 +28,14 @@ const PrintTimeCorrection &logged_print_time_correction(const std::string &print
 // File > Print Log: shows the logged results, newest first.
 void show_print_log();
 
-// Remembers, for this session, the settings plate `plate_idx` (0-based) was sliced with as it is sent to a printer under
-// `file_name`, so that a result logged when the printer reports that file ended is linked to them. UI thread.
-void remember_sent_print(const std::string &file_name, int plate_idx);
+// The settings plate `plate_idx` (0-based) was sliced with, serialized for remember_sent_print(), or empty where there is
+// no such plate. Taken when a print is sent, as presets and plates may change while it uploads. UI thread.
+std::string sent_print_settings(int plate_idx);
+
+// Remembers, for this session, `settings` from sent_print_settings() as those of the print sent to the printer `dev_id`
+// (empty where unknown: matched on any printer) under `file_name`, so that a result logged when the printer reports that
+// file ended is linked to them. UI thread.
+void remember_sent_print(const std::string &file_name, const std::string &dev_id, const std::string &settings);
 
 // The name a file sent to a printer and the file a printer reports are matched by: `file_name` (with no folder) without
 // its .gcode and .3mf extensions and leading dots and spaces, the characters a Moonraker upload replaces replaced as it

@@ -80,6 +80,15 @@ void PrintJob::prepare()
 {
     if (job_data.is_from_plater)
         m_plater->get_print_job_data(&job_data);
+    // The plate process() sends, as it is now: the presets and plates may change while the upload runs
+    if (m_print_type == "from_normal") {
+        int plate_idx = m_plater->get_partplate_list().get_curr_plate_index();
+        if (job_data.plate_idx >= 0)
+            plate_idx = job_data.plate_idx;
+        else if (plate_data.is_valid && job_data.plate_idx != PLATE_CURRENT_IDX && job_data.plate_idx != PLATE_ALL_IDX)
+            plate_idx = plate_data.cur_plate_index - 1;
+        m_sent_settings = sent_print_settings(plate_idx);
+    }
     std::string temp_file = Slic3r::resources_dir() + "/check_access_code.txt";
     auto check_access_code_path = temp_file.c_str();
     BOOST_LOG_TRIVIAL(trace) << "sned_job: check_access_code_path = " << check_access_code_path;
@@ -741,9 +750,9 @@ void PrintJob::process(Ctl &ctl)
                 const size_t slash = params.filename.find_last_of("/\\");
                 name = slash == std::string::npos ? params.filename : params.filename.substr(slash + 1);
             }
-            wxGetApp().CallAfter([name, plate_idx = curr_plate_idx - 1] {
+            wxGetApp().CallAfter([name, dev_id = m_dev_id, settings = m_sent_settings] {
                 if (!wxGetApp().is_closing())
-                    remember_sent_print(name, plate_idx);
+                    remember_sent_print(name, dev_id, settings);
             });
         }
     }

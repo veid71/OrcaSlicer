@@ -77,6 +77,7 @@
 #include <memory>
 #include <sstream>
 #include <regex>
+#include <cmath>
 #include <set>
 #include <thread>
 #include <vector>
@@ -88,6 +89,10 @@ namespace {
 namespace beast     = boost::beast;
 namespace http      = beast::http;
 namespace websocket = beast::websocket;
+
+// A duration in seconds a printer reports, taken only within reason: a broken or hostile printer's value would otherwise
+// overflow the integers it is converted to
+bool is_plausible_duration(double seconds) { return std::isfinite(seconds) && seconds >= 0. && seconds <= 1e8; }
 namespace net       = boost::asio;
 namespace ssl       = net::ssl;
 using tcp           = net::ip::tcp;
@@ -2205,10 +2210,10 @@ void MoonrakerPrinterAgent::handle_ws_message(const std::string& dev_id, const s
                 print_end.filename     = safe_json_string(*stats, "filename");
                 const auto total_it    = stats->find("total_duration");
                 const auto printing_it = stats->find("print_duration");
-                if (total_it != stats->end() && total_it->is_number()) {
+                if (total_it != stats->end() && total_it->is_number() && is_plausible_duration(total_it->get<double>())) {
                     print_end.total_duration = total_it->get<double>();
                 }
-                if (printing_it != stats->end() && printing_it->is_number()) {
+                if (printing_it != stats->end() && printing_it->is_number() && is_plausible_duration(printing_it->get<double>())) {
                     print_end.print_duration = printing_it->get<double>();
                 }
             }
@@ -2467,7 +2472,7 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload_locked() const
         status_cache["print_stats"]["print_duration"].is_number()) {
         const double total   = status_cache["print_stats"]["total_duration"].get<double>();
         const double elapsed = status_cache["print_stats"]["print_duration"].get<double>();
-        if (total > 0.0 && elapsed >= 0.0) {
+        if (total > 0.0 && elapsed >= 0.0 && is_plausible_duration(total) && is_plausible_duration(elapsed)) {
             const auto remaining_minutes          = std::max(0, static_cast<int>((total - elapsed) / 60.0));
             payload["print"]["mc_remaining_time"] = remaining_minutes;
         }

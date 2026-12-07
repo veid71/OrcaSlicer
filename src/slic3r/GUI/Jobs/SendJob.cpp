@@ -57,6 +57,9 @@ SendJob::SendJob(std::string dev_id)
 void SendJob::prepare()
 {
     m_plater->get_print_job_data(&job_data);
+    // The plate process() sends, as it is now: the presets and plates may change while the upload runs
+    m_sent_settings = sent_print_settings(job_data.plate_idx >= 0 ? job_data.plate_idx :
+                                                                     m_plater->get_partplate_list().get_curr_plate_index());
     std::string temp_file = Slic3r::resources_dir() + "/check_access_code.txt";
     auto check_access_code_path = temp_file.c_str();
     BOOST_LOG_TRIVIAL(trace) << "sned_job: check_access_code_path = " << check_access_code_path;
@@ -423,9 +426,9 @@ void SendJob::process(Ctl &ctl)
         if (curr_plate_idx > 0) {
             // So that a result logged when the printer reports the file ended, printed from its own screen, is linked to the
             // plate's settings
-            wxGetApp().CallAfter([name = params.project_name, plate_idx = curr_plate_idx - 1] {
+            wxGetApp().CallAfter([name = params.project_name, dev_id = m_dev_id, settings = m_sent_settings] {
                 if (!wxGetApp().is_closing())
-                    remember_sent_print(name, plate_idx);
+                    remember_sent_print(name, dev_id, settings);
             });
         }
     }

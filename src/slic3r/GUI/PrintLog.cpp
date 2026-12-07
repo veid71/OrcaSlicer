@@ -36,6 +36,7 @@
 
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Config.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -347,20 +348,30 @@ void log_print_result(int layer_number, double layer_z)
 
 // The plates sent to printers in this session, oldest first: the key of the file each was sent as, and its settings.
 // UI thread only.
-std::vector<std::pair<std::string, json>> &sent_prints()
+struct SentPrint
 {
-    static std::vector<std::pair<std::string, json>> prints;
+    std::string key;
+    std::string dev_id; // empty: sent through a print host, matched on any printer
+    json        settings;
+};
+
+std::vector<SentPrint> &sent_prints()
+{
+    static std::vector<SentPrint> prints;
     return prints;
 }
 
-// The settings of the plate sent last as a file with `key`, or null when none was.
-json find_sent_print(const std::string &key)
+// The settings of the plate sent last to the printer `dev_id` as a file with `key`, or null when none was. The same
+// project's plates go to printers under the same name, so the printer is part of the match where it is known.
+json find_sent_print(const std::string &key, const std::string &dev_id)
 {
     if (key.empty())
         return nullptr;
     const auto &prints = sent_prints();
-    const auto  it     = std::find_if(prints.rbegin(), prints.rend(), [&key](const auto &sent) { return sent.first == key; });
-    return it != prints.rend() ? it->second : json();
+    const auto  it     = std::find_if(prints.rbegin(), prints.rend(), [&key, &dev_id](const SentPrint &sent) {
+        return sent.key == key && (sent.dev_id.empty() || sent.dev_id == dev_id);
+    });
+    return it != prints.rend() ? it->settings : json();
 }
 
 // The file name of a path a printer reports, which separates folders with /
@@ -445,7 +456,7 @@ void prompt_print_result(const MoonrakerPrintEnd &end)
         print->printer = end.dev_id;
     const std::string file = file_name_of(end.filename);
     // Matched now, so that a plate sent after the print ended is not taken for it
-    print->settings = find_sent_print(sent_print_key(file));
+    print->settings = find_sent_print(sent_print_key(file), end.dev_id);
 
     const auto worked = [print] { log_finished_print(*print, "success"); };
     const auto failed = [print] { log_finished_print(*print, "other"); };
@@ -568,6 +579,13 @@ bool is_preset_bookkeeping(const std::string &key)
     return keys.count(key) > 0;
 }
 
+// Whether presets hold `key` once per extruder variant (nozzle type, extruder of a multi-extruder printer)
+bool is_variant_option(const std::string &key)
+{
+    return print_options_with_variant.count(key) > 0 || filament_options_with_variant.count(key) > 0 ||
+           printer_options_with_variant_1.count(key) > 0 || printer_options_with_variant_2.count(key) > 0;
+}
+
 // Sets `option` to `value` as the log serialized it. With `first_only`, a vector takes the value the log has for the
 // first filament in each of its items, as a filament preset holds one value where the log has one per filament.
 bool set_logged_value(ConfigOption &option, const std::string &value, bool first_only)
@@ -667,6 +685,13 @@ void use_logged_settings(const json &entry)
             // The settings of a missing preset were reported with it
             if (!usable)
                 continue;
+            // A preset holds one value per extruder variant of these, the sliced config one per extruder; where the
+            // two can differ, the logged value doesn't fit the preset
+            if (is_variant_option(key) && config->option(key)->is_vector() &&
+                static_cast<const ConfigOptionVectorBase *>(config->option(key))->size() != 1) {
+                ++skipped;
+                continue;
+            }
             if (set_logged_value(*config->option(key), value, filament))
                 filament_values |= filament;
             else
@@ -1120,15 +1145,23 @@ std::string sent_print_key(const std::string &file_name)
     return key;
 }
 
-void remember_sent_print(const std::string &file_name, int plate_idx)
+std::string sent_print_settings(int plate_idx)
 {
-    Plater           *plater = wxGetApp().plater();
-    PartPlate        *plate  = plater != nullptr ? plater->get_partplate_list().get_plate(plate_idx) : nullptr;
-    const std::string key    = sent_print_key(file_name);
-    if (plate == nullptr || key.empty())
+    Plater    *plater = wxGetApp().plater();
+    PartPlate *plate  = plater != nullptr && plate_idx >= 0 ? plater->get_partplate_list().get_plate(plate_idx) : nullptr;
+    return plate != nullptr ? plate_settings(*plater, *plate).dump() : std::string();
+}
+
+void remember_sent_print(const std::string &file_name, const std::string &dev_id, const std::string &settings)
+{
+    const std::string key = sent_print_key(file_name);
+    if (settings.empty() || key.empty())
+        return;
+    json parsed = json::parse(settings, nullptr, false);
+    if (!parsed.is_object())
         return;
     auto &prints = sent_prints();
-    prints.emplace_back(key, plate_settings(*plater, *plate));
+    prints.push_back({key, dev_id, std::move(parsed)});
     // A session sends a few prints; past this many the oldest are forgotten
     if (prints.size() > 100)
         prints.erase(prints.begin());
