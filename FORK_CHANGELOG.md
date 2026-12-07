@@ -32,6 +32,11 @@ Reviewed everything added since round 9. Fixed:
 - **First layer Z offset** (a63e6cbf3): the prime tower purges each filament at its own first layer offset;
   `layer_z` in filament and tool change G-code no longer includes the offset.
 
+- **Re-check of these fixes** (27eeab946): the tower fix only worked with sparse tower layers skipped; with the
+  default tower the purge still took the old filament's height, and on Bambu-style (Type 1) towers the new filament
+  kept the old filament's height for the rest of the first layer. Both fixed. The setup script also checks for the
+  Windows SDK before skipping the Visual Studio install, and explains a broken folder.
+
 Left for later (all low): see FORK_TODO.md, "round 10".
 
 ## 2026-12-07: building on your own PC

@@ -82,3 +82,6 @@ Changing them changes how every print starts, so check them against the printer'
   than 1.5.9 skip the old plate-size correction.
 - Print result prompt: an end macro that resets the file straight after the end (Klipper's SDCARD_RESET_FILE) can
   make Moonraker report only "standby", and no prompt shows.
+- Keep my printer, geometry only: the ProjectOpened plugin event isn't fired for it (as for keep-printer loads).
+- First layer Z offset with skipped sparse tower layers: `layer_z` in tool change G-code is off by the difference
+  between the two filaments' offsets.

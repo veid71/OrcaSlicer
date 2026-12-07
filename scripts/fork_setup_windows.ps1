@@ -40,7 +40,8 @@ if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
 }
 
 if (Test-Path (Join-Path $dir '.git')) {
-    $current = (git -C $dir rev-parse --abbrev-ref HEAD).Trim()
+    $current = "$(git -C $dir rev-parse --abbrev-ref HEAD)".Trim()
+    if (-not $current) { throw "$dir is not a usable Git checkout. Delete or rename the folder and run this again." }
     if ($current -ne $branch) { throw "$dir has the branch '$current' checked out, not '$branch'. Switch to '$branch' and run this again." }
     git -C $dir pull --ff-only origin $branch
     if ($LASTEXITCODE -ne 0) {
@@ -58,7 +59,7 @@ $buildScript = Join-Path $dir 'build_win.bat'
 # isn't there yet.
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 $haveVs  = (Test-Path $vswhere) -and
-           (& $vswhere -products * -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath)
+           (& $vswhere -products * -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 Microsoft.VisualStudio.Component.Windows11SDK.22621 -property installationPath)
 if ($haveVs) {
     Invoke-Step 'Installing CMake and Perl (Visual Studio 2022 is already installed)' { cmd /c "`"$buildScript`" -u" }
 } else {
