@@ -64,18 +64,6 @@ SliceSettingsSnapshot capture_settings(const PresetBundle &presets, const std::v
     return snap;
 }
 
-std::string option_label(const std::string &key)
-{
-    const ConfigOptionDef *def = print_config_def.get(key);
-    if (def == nullptr || def->label.empty())
-        return key;
-    std::string label = _u8L(def->label.c_str());
-    if (!def->category.empty() && (def->label == "Speed" || def->label == "Acceleration" || def->label == "Jerk"))
-        // TRN %1% is a settings category, %2% a setting in it: "Speed", "Acceleration" or "Jerk".
-        label = format(_u8L_CONTEXT("%1% %2%", "Setting in category"), _u8L(def->category.c_str()), label);
-    return label;
-}
-
 std::string shorten(std::string value)
 {
     constexpr size_t kMax = 28;
@@ -108,7 +96,7 @@ void add_config_changes(const DynamicPrintConfig &from, const DynamicPrintConfig
         const ConfigOption *b = to.option(key);
         if (a != nullptr && b != nullptr && *a == *b)
             continue;
-        out.push_back({key, prefix + option_label(key), option_value(from, key), option_value(to, key)});
+        out.push_back({key, prefix + setting_label(key), option_value(from, key), option_value(to, key)});
     }
 }
 
@@ -135,6 +123,18 @@ bool same_global_settings(const DynamicPrintConfig &a, const DynamicPrintConfig 
 }
 
 } // namespace
+
+std::string setting_label(const std::string &key)
+{
+    const ConfigOptionDef *def = print_config_def.get(key);
+    if (def == nullptr || def->label.empty())
+        return key;
+    std::string label = _u8L(def->label.c_str());
+    if (!def->category.empty() && (def->label == "Speed" || def->label == "Acceleration" || def->label == "Jerk"))
+        // TRN %1% is a settings category, %2% a setting in it: "Speed", "Acceleration" or "Jerk".
+        label = format(_u8L_CONTEXT("%1% %2%", "Setting in category"), _u8L(def->category.c_str()), label);
+    return label;
+}
 
 bool SliceHistory::record(size_t plate, size_t gcode_stamp, const DynamicPrintConfig &plate_config, const Print &print,
                           const GCodeProcessorResult &result, const PresetBundle &presets, const std::vector<ModelObject *> &objects)

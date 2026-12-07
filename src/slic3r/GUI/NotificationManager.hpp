@@ -209,6 +209,8 @@ enum class NotificationType
     ProjectAutoSaveFailed,
     // A monitored printer ended a print: asks how it went, for the print log. One per print.
     PrintResultPrompt,
+    // System presets the user depends on changed in a profile update; "Show changes" lists the values.
+    SystemProfilesChanged,
     NotificationTypeCount
 
 };

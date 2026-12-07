@@ -46,6 +46,7 @@ add_executable(${_TEST_NAME}_tests
     test_preset_setting_id.cpp
     test_preset_diff.cpp
     test_publish_settings.cpp
+    test_system_profile_changes.cpp
     test_vendor_cache.cpp
     test_preset_options.cpp
     test_edge_grid.cpp

@@ -669,6 +669,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/GeometryImportDialog.hpp
     GUI/SurfaceDrag.cpp
     GUI/SurfaceDrag.hpp
+    GUI/SystemProfileChangesDialog.cpp
+    GUI/SystemProfileChangesDialog.hpp
     GUI/Tabbook.cpp
     GUI/Tabbook.hpp
     GUI/TabButton.cpp

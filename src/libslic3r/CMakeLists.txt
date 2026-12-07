@@ -537,6 +537,8 @@ set(lisbslic3r_sources
     SurfaceMesh.hpp
     SVG.cpp
     SVG.hpp
+    SystemProfileChanges.cpp
+    SystemProfileChanges.hpp
     Technologies.hpp
     Tesselate.cpp
     Tesselate.hpp

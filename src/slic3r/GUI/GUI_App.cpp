@@ -213,6 +213,7 @@
 #include "../Utils/UndoRedo.hpp"
 #include "slic3r/Config/Snapshot.hpp"
 #include "Preferences.hpp"
+#include "SystemProfileChangesDialog.hpp"
 #include "Tab.hpp"
 #include "UpdateDialogs.hpp"
 #include "Mouse3DController.hpp"
@@ -1109,6 +1110,11 @@ void GUI_App::post_init()
         plater_->get_notification_manager()->push_hint_notification(false);
     }
 #endif
+
+    // Report values of the system presets the user depends on that changed since the last run (a new
+    // release shipping new bundled profiles). Deferred so the first frame is not held up.
+    if (is_editor())
+        CallAfter([] { check_system_profile_changes(); });
 
     hms_query = new HMSQuery();
 

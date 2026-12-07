@@ -62,6 +62,10 @@ struct SliceRecord
     SliceSettingsSnapshot settings;
 };
 
+// The translated label of a print, filament or printer setting, with its category where the label alone is
+// ambiguous ("Speed", "Acceleration", "Jerk"); the key itself when the setting has no label.
+std::string setting_label(const std::string &key);
+
 // One line of a settings comparison: "Wall loops: 2 -> 3".
 struct SettingChange
 {
