@@ -85,3 +85,5 @@ Changing them changes how every print starts, so check them against the printer'
 - Keep my printer, geometry only: the ProjectOpened plugin event isn't fired for it (as for keep-printer loads).
 - First layer Z offset with skipped sparse tower layers: `layer_z` in tool change G-code is off by the difference
   between the two filaments' offsets.
+- First layer Z offset, a lower offset on the incoming filament with z-hop off: the travel after the tool change
+  descends on the way rather than at its end (as for a tool change without a tower).

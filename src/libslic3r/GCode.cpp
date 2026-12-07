@@ -1149,9 +1149,10 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
 
 
         double current_z = gcodegen.writer().get_position().z();
-        // Orca: with no specific z the tower prints at the outgoing filament's first layer Z offset, as moving to the
-        // incoming one's here, before the travel to the tower, would lower the nozzle onto the part where it is lower.
-        // The incoming filament moves to its own height at the first travel after the tower.
+        // Orca: with no specific z there is no Z move here for the first layer Z offset: moving to the incoming filament's
+        // height before the travel to the tower would lower the nozzle onto the part where that height is lower. The
+        // incoming filament moves to its own height at its first travel: the move to the tower start after a
+        // change_filament_gcode, otherwise the first travel after the tower.
         if (z == -1.) // in case no specific z was provided, print at current_z pos
             z = current_z;
         else // Orca: on the first layer the tower is raised by the first layer Z offset of the filament it purges, as the layer is.

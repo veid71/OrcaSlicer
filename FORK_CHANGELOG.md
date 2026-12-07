@@ -42,6 +42,8 @@ Reviewed everything added since round 9. Fixed:
   purge after either tower. Bambu-style towers now purge at the current height (the new filament moves to its own
   height right after the tower), and after a Type 2 tower the nozzle stays at the new filament's height.
 
+- **Third re-check:** no bugs; a code comment corrected. The bug hunt has converged again.
+
 Left for later (all low): see FORK_TODO.md, "round 10".
 
 ## 2026-12-07: building on your own PC
