@@ -537,8 +537,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
     init_tabpanel();
     if (wxGetApp().is_gcode_viewer())
         init_menubar_as_gcodeviewer();
-    else
+    else {
         init_menubar_as_editor();
+        register_print_end_prompt();
+    }
 
     // BBS
 #if 0

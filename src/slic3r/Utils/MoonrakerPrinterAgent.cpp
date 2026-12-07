@@ -241,6 +241,81 @@ namespace Slic3r {
 
 const std::string MoonrakerPrinterAgent_VERSION = "1.0.0";
 
+namespace {
+std::mutex& print_end_handler_mutex()
+{
+    static std::mutex mutex;
+    return mutex;
+}
+MoonrakerPrinterAgent::PrintEndHandler& print_end_handler()
+{
+    static MoonrakerPrinterAgent::PrintEndHandler handler;
+    return handler;
+}
+} // namespace
+
+PrintEndDetector::End PrintEndDetector::update(const std::string& state)
+{
+    if (state.empty()) {
+        return End::None;
+    }
+    if (state == "printing" || state == "paused") {
+        m_running = true;
+        return End::None;
+    }
+    End end = End::None;
+    if (m_running) {
+        if (state == "complete") {
+            end = End::Complete;
+        } else if (state == "error") {
+            end = End::Error;
+        } else if (state == "cancelled") {
+            end = End::Cancelled;
+        }
+    }
+    // Any other state (standby) also means no print is running
+    m_running = false;
+    return end;
+}
+
+void MoonrakerPrinterAgent::set_print_end_handler(PrintEndHandler handler)
+{
+    std::lock_guard<std::mutex> lock(print_end_handler_mutex());
+    print_end_handler() = std::move(handler);
+}
+
+std::string MoonrakerPrinterAgent::pick_chamber_object(const std::set<std::string>& objects)
+{
+    // A heater first, as it also reports the target temperature
+    for (const std::string type : {"heater_generic ", "temperature_sensor "}) {
+        for (const std::string& name : objects) {
+            if (boost::starts_with(name, type) && boost::icontains(name.substr(type.size()), "chamber")) {
+                return name;
+            }
+        }
+    }
+    return {};
+}
+
+void MoonrakerPrinterAgent::dispatch_print_end(MoonrakerPrintEnd print_end)
+{
+    PrintEndHandler handler;
+    {
+        std::lock_guard<std::mutex> lock(print_end_handler_mutex());
+        handler = print_end_handler();
+    }
+    QueueOnMainFn queue_fn;
+    {
+        std::lock_guard<std::recursive_mutex> lock(state_mutex);
+        queue_fn = queue_on_main_fn;
+    }
+    // The handler shows UI, so it never runs on the stream thread
+    if (!handler || !queue_fn) {
+        return;
+    }
+    queue_fn([handler = std::move(handler), print_end = std::move(print_end)]() { handler(print_end); });
+}
+
 MoonrakerPrinterAgent::MoonrakerPrinterAgent(std::string log_dir) : m_cloud_agent(nullptr) { (void) log_dir; }
 
 MoonrakerPrinterAgent::~MoonrakerPrinterAgent()
@@ -304,6 +379,7 @@ int MoonrakerPrinterAgent::connect_printer(const PrinterConnectionParams& params
     {
         std::lock_guard<std::recursive_mutex> lock(payload_mutex);
         status_cache = nlohmann::json::object();
+        chamber_object.clear();
     }
     has_storage.store(false);
     ws_last_emit_ms.store(0);
@@ -1771,6 +1847,11 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, std::string ba
         BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent: websocket endpoint invalid for base_url=" << base_url;
         return;
     }
+    // A print that ended while the printer was not watched is not reported, but one ending during a reconnect is
+    {
+        std::lock_guard<std::recursive_mutex> lock(payload_mutex);
+        print_end_detector.reset();
+    }
     net::io_context       ioc;
     net::steady_timer     backoff{ioc};
     std::function<void()> abort_connection; // Set while a connection attempt runs
@@ -1914,9 +1995,14 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, std::string ba
             std::set<std::string> available_objects;
             std::string           list_error;
             if (fetch_object_list(base_url, api_key, available_objects, list_error)) {
+                const std::string chamber = pick_chamber_object(available_objects);
                 {
                     std::lock_guard<std::recursive_mutex> lock(payload_mutex);
                     this->available_objects = std::move(available_objects);
+                    chamber_object          = chamber;
+                }
+                if (!chamber.empty()) {
+                    subscribe_objects.insert(chamber);
                 }
 
                 if (this->available_objects.count("heater_bed") != 0) {
@@ -1945,6 +2031,10 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, std::string ba
                     }
                 }
             } else {
+                {
+                    std::lock_guard<std::recursive_mutex> lock(payload_mutex);
+                    chamber_object.clear();
+                }
                 subscribe_objects.insert("extruder");
                 subscribe_objects.insert("heater_bed");
                 subscribe_objects.insert("toolhead"); // Add toolhead as fallback
@@ -2101,6 +2191,37 @@ void MoonrakerPrinterAgent::handle_ws_message(const std::string& dev_id, const s
             // Set flag to trigger reconnection after dispatching the status update
             ws_reconnect_requested.store(true);
             BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent: Klippy disconnected, triggering reconnection";
+        }
+    }
+
+    if (updated) {
+        MoonrakerPrintEnd print_end;
+        {
+            std::lock_guard<std::recursive_mutex> lock(payload_mutex);
+            std::string state;
+            const auto  stats = status_cache.find("print_stats");
+            if (stats != status_cache.end() && stats->is_object()) {
+                state                  = safe_json_string(*stats, "state");
+                print_end.filename     = safe_json_string(*stats, "filename");
+                const auto total_it    = stats->find("total_duration");
+                const auto printing_it = stats->find("print_duration");
+                if (total_it != stats->end() && total_it->is_number()) {
+                    print_end.total_duration = total_it->get<double>();
+                }
+                if (printing_it != stats->end() && printing_it->is_number()) {
+                    print_end.print_duration = printing_it->get<double>();
+                }
+            }
+            print_end.end = print_end_detector.update(state);
+        }
+        if (print_end.end != PrintEndDetector::End::None) {
+            {
+                std::lock_guard<std::recursive_mutex> lock(connect_mutex);
+                print_end.printer_name = device_info.dev_name;
+            }
+            print_end.dev_id   = dev_id;
+            print_end.end_time = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+            dispatch_print_end(std::move(print_end));
         }
     }
 
@@ -2349,6 +2470,39 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload_locked() const
         if (total > 0.0 && elapsed >= 0.0) {
             const auto remaining_minutes          = std::max(0, static_cast<int>((total - elapsed) / 60.0));
             payload["print"]["mc_remaining_time"] = remaining_minutes;
+        }
+    }
+
+    // Klipper knows the layers only from SET_PRINT_STATS_INFO in the G-code; without them the panel shows no layer
+    if (const auto stats = status_cache.find("print_stats"); stats != status_cache.end() && stats->is_object()) {
+        const auto info = stats->find("info");
+        if (info != stats->end() && info->is_object()) {
+            const auto total   = info->find("total_layer");
+            const auto current = info->find("current_layer");
+            if (total != info->end() && total->is_number() && total->get<double>() >= 1.0) {
+                // Clamped before the conversion, which a value out of the int range would make undefined
+                const auto layer = [](double value) { return static_cast<int>(std::clamp(value, 0.0, 1e6)); };
+                payload["print"]["total_layer_num"] = layer(total->get<double>());
+                // Unset until the first layer change of the print
+                payload["print"]["layer_num"] = current != info->end() && current->is_number() ? layer(current->get<double>()) : 0;
+            }
+        }
+    }
+
+    if (!chamber_object.empty()) {
+        payload["print"]["support_chamber"]              = true;
+        payload["print"]["support_chamber_temp_display"] = true;
+        const auto chamber = status_cache.find(chamber_object);
+        if (chamber != status_cache.end() && chamber->is_object()) {
+            const auto temperature = chamber->find("temperature");
+            const auto target      = chamber->find("target");
+            if (temperature != chamber->end() && temperature->is_number()) {
+                payload["print"]["chamber_temper"] = temperature->get<float>();
+            }
+            // Only a heater has a target
+            if (target != chamber->end() && target->is_number()) {
+                payload["print"]["ctt"] = target->get<float>();
+            }
         }
     }
 

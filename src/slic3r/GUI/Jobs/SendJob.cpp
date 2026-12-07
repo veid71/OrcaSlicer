@@ -16,6 +16,7 @@
 #include <boost/log/trivial.hpp>
 #include <cstdio>
 #include "slic3r/GUI/PartPlate.hpp"
+#include "slic3r/GUI/PrintLog.hpp"
 #include "slic3r/GUI/DeviceCore/DevStorage.h"
 #include <wx/event.h>
 #include <functional>
@@ -418,6 +419,15 @@ void SendJob::process(Ctl &ctl)
         evt->SetString(from_u8(params.project_name));
         wxQueueEvent(m_plater, evt);
         m_job_finished = true;
+
+        if (curr_plate_idx > 0) {
+            // So that a result logged when the printer reports the file ended, printed from its own screen, is linked to the
+            // plate's settings
+            wxGetApp().CallAfter([name = params.project_name, plate_idx = curr_plate_idx - 1] {
+                if (!wxGetApp().is_closing())
+                    remember_sent_print(name, plate_idx);
+            });
+        }
     }
 }
 

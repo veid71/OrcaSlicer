@@ -227,6 +227,7 @@
 #include "UVEditorCanvas.hpp"
 #include "3DBed.hpp"
 #include "PartPlate.hpp"
+#include "PrintLog.hpp"
 #include "BeltPurgeTower.hpp"
 #include "IMEXFilamentPickerPopover.hpp"
 #include "Camera.hpp"
@@ -22286,6 +22287,9 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn)
             const int plateindex = (plate_idx == PLATE_ALL_IDX ? get_partplate_list().get_curr_plate_index() : resolved_plate_idx) + 1;
             upload_job.upload_data.extended_info["plateindex"] = std::to_string(plateindex);
         }
+        // So that a result logged when the printer reports this file ended is linked to the plate's settings
+        remember_sent_print(into_u8(from_path(upload_job.upload_data.upload_path.filename())),
+                            plate_idx == PLATE_ALL_IDX ? get_partplate_list().get_curr_plate_index() : resolved_plate_idx);
     }
 
     // Show "Is printer clean" dialog for PrusaConnect - Upload and print.

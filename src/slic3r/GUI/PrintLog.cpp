@@ -1,11 +1,19 @@
 #include "PrintLog.hpp"
 
+#include <algorithm>
+#include <cstdint>
 #include <ctime>
 #include <exception>
+#include <functional>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
+#include <boost/algorithm/string/case_conv.hpp>
+#include <boost/algorithm/string/predicate.hpp>
 #include <boost/filesystem.hpp>
 #include <boost/log/trivial.hpp>
 #include <boost/nowide/fstream.hpp>
@@ -16,12 +24,16 @@
 #include <wx/stattext.h>
 #include <wx/textctrl.h>
 
+#include "libslic3r/AppConfig.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/Utils.hpp"
+#include "slic3r/Utils/MoonrakerPrinterAgent.hpp"
 
+#include "DeviceCore/DevManager.h"
+#include "DeviceManager.hpp"
 #include "GUI.hpp"
 #include "GUI_App.hpp"
 #include "GUI_Utils.hpp"
@@ -183,7 +195,8 @@ json changed_settings(const PresetBundle &bundle, const DynamicPrintConfig &slic
 class PrintResultDialog : public DPIDialog
 {
 public:
-    PrintResultDialog(int layer_number, double layer_z)
+    // `about` says what is logged; `kind` is the id of the result selected first.
+    PrintResultDialog(const wxString &about, const std::string &kind)
         : DPIDialog(static_cast<wxWindow *>(wxGetApp().mainframe), wxID_ANY, _L("Log Print Result"), wxDefaultPosition, wxDefaultSize,
                     wxCAPTION | wxCLOSE_BOX | wxRESIZE_BORDER)
     {
@@ -191,18 +204,20 @@ public:
         SetFont(Label::Body_14);
         auto *sizer = new wxBoxSizer(wxVERTICAL);
 
-        auto *where = new wxStaticText(this, wxID_ANY,
-                                       format_wxstr(_L("Layer %1% (Z %2% mm) is the layer shown in the preview. Move the layer slider first to log a failure at another layer."),
-                                                    layer_number, wxString::Format("%.2f", layer_z)));
+        auto *where = new wxStaticText(this, wxID_ANY, about);
         where->Wrap(FromDIP(420));
         sizer->Add(where, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(10));
 
         auto *row = new wxBoxSizer(wxHORIZONTAL);
         row->Add(new wxStaticText(this, wxID_ANY, _L("Result:")), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
         m_kind = new ::ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(260), -1), 0, nullptr, wxCB_READONLY);
-        for (const ResultKind &kind : result_kinds())
-            m_kind->Append(_L(kind.label));
-        m_kind->SetSelection(0);
+        int selected = 0;
+        for (size_t idx = 0; idx < result_kinds().size(); ++idx) {
+            m_kind->Append(_L(result_kinds()[idx].label));
+            if (kind == result_kinds()[idx].id)
+                selected = int(idx);
+        }
+        m_kind->SetSelection(selected);
         row->Add(m_kind, 1, wxEXPAND);
         sizer->Add(row, 0, wxEXPAND | wxALL, FromDIP(10));
 
@@ -240,29 +255,18 @@ private:
     wxTextCtrl *m_notes{nullptr};
 };
 
-void log_print_result(int layer_number, double layer_z)
+// What the log records of the settings `plate` was sliced with: the project, the plate, the presets, every setting
+// changed from their system presets and the slicer's estimates.
+json plate_settings(Plater &plater, PartPlate &plate)
 {
-    Plater *plater = wxGetApp().plater();
-    if (plater == nullptr)
-        return;
-    PrintResultDialog dlg(layer_number, layer_z);
-    if (dlg.ShowModal() != wxID_OK)
-        return;
+    const PresetBundle   &bundle = *wxGetApp().preset_bundle;
+    Print                *print  = nullptr;
+    GCodeProcessorResult *result = nullptr;
+    plate.get_print((PrintBase **) &print, &result, nullptr);
 
-    PartPlate                  *plate  = plater->get_partplate_list().get_curr_plate();
-    const PresetBundle         &bundle = *wxGetApp().preset_bundle;
-    Print                      *print  = nullptr;
-    GCodeProcessorResult       *result = nullptr;
-    plate->get_print((PrintBase **) &print, &result, nullptr);
-
-    json entry;
-    entry["time"]     = std::time(nullptr);
-    entry["result"]   = dlg.kind_id();
-    entry["notes"]    = dlg.notes();
-    entry["layer"]    = layer_number;
-    entry["z"]        = layer_z;
-    entry["project"]  = into_u8(plater->get_project_name());
-    entry["plate"]    = plate->get_index() + 1;
+    json entry        = json::object();
+    entry["project"]  = into_u8(plater.get_project_name());
+    entry["plate"]    = plate.get_index() + 1;
     entry["printer"]  = bundle.printers.get_selected_preset_name();
     entry["process"]  = bundle.prints.get_selected_preset_name();
     entry["filament"] = bundle.filament_presets;
@@ -274,7 +278,12 @@ void log_print_result(int layer_number, double layer_z)
     }
     if (result != nullptr)
         entry["print_time_s"] = result->print_statistics.modes[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal)].time;
+    return entry;
+}
 
+// Adds `entry` to the log, telling the user where it went or why it could not be saved.
+void append_to_log(json entry)
+{
     json log;
     if (!load_log(log)) {
         const boost::filesystem::path bad = move_unreadable_log();
@@ -291,8 +300,147 @@ void log_print_result(int layer_number, double layer_z)
     log.push_back(std::move(entry));
     if (!save_log(log))
         show_error(wxGetApp().mainframe, format_wxstr(_L("The print log could not be saved to %1%."), from_path(log_path())));
-    else
+    else if (Plater *plater = wxGetApp().plater())
         plater->get_notification_manager()->push_notification(_u8L("Print result logged. See File > Print Log."));
+}
+
+void log_print_result(int layer_number, double layer_z)
+{
+    Plater *plater = wxGetApp().plater();
+    if (plater == nullptr)
+        return;
+    PrintResultDialog dlg(format_wxstr(_L("Layer %1% (Z %2% mm) is the layer shown in the preview. Move the layer slider first to log a failure at another layer."),
+                                       layer_number, wxString::Format("%.2f", layer_z)),
+                          "success");
+    if (dlg.ShowModal() != wxID_OK)
+        return;
+
+    json entry      = plate_settings(*plater, *plater->get_partplate_list().get_curr_plate());
+    entry["time"]   = std::time(nullptr);
+    entry["result"] = dlg.kind_id();
+    entry["notes"]  = dlg.notes();
+    entry["layer"]  = layer_number;
+    entry["z"]      = layer_z;
+    append_to_log(std::move(entry));
+}
+
+// The plates sent to printers in this session, oldest first: the key of the file each was sent as, and its settings.
+// UI thread only.
+std::vector<std::pair<std::string, json>> &sent_prints()
+{
+    static std::vector<std::pair<std::string, json>> prints;
+    return prints;
+}
+
+// The settings of the plate sent last as a file with `key`, or null when none was.
+json find_sent_print(const std::string &key)
+{
+    if (key.empty())
+        return nullptr;
+    const auto &prints = sent_prints();
+    const auto  it     = std::find_if(prints.rbegin(), prints.rend(), [&key](const auto &sent) { return sent.first == key; });
+    return it != prints.rend() ? it->second : json();
+}
+
+// The file name of a path a printer reports, which separates folders with /
+std::string file_name_of(const std::string &path)
+{
+    const size_t slash = path.find_last_of('/');
+    return slash == std::string::npos ? path : path.substr(slash + 1);
+}
+
+std::string duration_text(double seconds) { return short_time(get_time_dhms(static_cast<float>(seconds))); }
+
+// A print a printer ended, with what is known of it when the prompt shows
+struct FinishedPrint
+{
+    MoonrakerPrintEnd end;
+    std::string       printer;  // The printer's name, as the device list shows it
+    json              settings; // The settings of the plate sent as the printed file in this session, or null
+};
+
+// Asks what came of `print`, with the result `kind` selected first, and logs the answer.
+void log_finished_print(const FinishedPrint &print, const std::string &kind)
+{
+    if (wxGetApp().is_closing() || wxGetApp().mainframe == nullptr)
+        return;
+    // TRN In the dialog logging a print a printer ended. %1% is the printed file, %2% the printer.
+    wxString about = format_wxstr(_L("%1% printed on %2%."), file_name_of(print.end.filename), print.printer);
+    if (print.end.total_duration > 0.)
+        // TRN In the dialog logging a print a printer ended. %1% is a duration, such as "1h23m".
+        about += "\n" + format_wxstr(_L("The print took %1%."), duration_text(print.end.total_duration));
+    if (print.settings.is_object())
+        // TRN In the dialog logging a print a printer ended. %1% is a plate number, %2% the project.
+        about += "\n" + format_wxstr(_L("The settings of plate %1% of %2%, sent as this file in this session, are logged with the result."),
+                                     print.settings.value("plate", 1), print.settings.value("project", std::string()));
+    else
+        about += "\n" + _L("No plate was sent as this file in this session, so the result is logged without settings.");
+    PrintResultDialog dlg(about, kind);
+    if (dlg.ShowModal() != wxID_OK)
+        return;
+
+    json entry      = print.settings.is_object() ? print.settings : json::object();
+    entry["time"]   = std::time(nullptr);
+    entry["result"] = dlg.kind_id();
+    entry["notes"]  = dlg.notes();
+    entry["file"]   = print.end.filename;
+    entry["device"] = print.printer;
+    entry["ended"]  = print.end.end_time;
+    if (print.end.total_duration >= 0.) {
+        entry["started"]    = print.end.end_time - static_cast<std::int64_t>(print.end.total_duration);
+        entry["duration_s"] = print.end.total_duration;
+    }
+    if (print.end.print_duration >= 0.)
+        entry["printing_s"] = print.end.print_duration;
+    switch (print.end.end) {
+    case PrintEndDetector::End::Complete: entry["end_state"] = "complete"; break;
+    case PrintEndDetector::End::Error: entry["end_state"] = "error"; break;
+    case PrintEndDetector::End::Cancelled: entry["end_state"] = "cancelled"; break;
+    case PrintEndDetector::End::None: break;
+    }
+    append_to_log(std::move(entry));
+}
+
+// Shows the notification asking how the print `end` reports went. Runs on the UI thread, some time after the printer
+// reported the end.
+void prompt_print_result(const MoonrakerPrintEnd &end)
+{
+    GUI_App &app = wxGetApp();
+    if (app.is_closing() || app.app_config == nullptr || !app.app_config->get_bool("ask_print_result"))
+        return;
+    Plater              *plater        = app.plater();
+    NotificationManager *notifications = plater != nullptr ? plater->get_notification_manager() : nullptr;
+    if (notifications == nullptr)
+        return;
+
+    auto print     = std::make_shared<FinishedPrint>();
+    print->end     = end;
+    print->printer = end.printer_name;
+    // Looked up again, as the printer may have been disconnected or removed since it reported the end
+    if (DeviceManager *devices = app.getDeviceManager())
+        if (MachineObject *obj = devices->get_my_machine(end.dev_id); obj != nullptr && !obj->get_dev_name().empty())
+            print->printer = obj->get_dev_name();
+    if (print->printer.empty())
+        print->printer = end.dev_id;
+    const std::string file = file_name_of(end.filename);
+    // Matched now, so that a plate sent after the print ended is not taken for it
+    print->settings = find_sent_print(sent_print_key(file));
+
+    const auto worked = [print] { log_finished_print(*print, "success"); };
+    const auto failed = [print] { log_finished_print(*print, "other"); };
+    if (end.end == PrintEndDetector::End::Complete) {
+        // TRN A notification. %1% is the printed file, %2% the printer.
+        notifications->push_print_result_notification(format(_u8L("Print finished: %1% on %2%. How did it go?"), file, print->printer),
+                                                      _u8L("It worked"), worked, _u8L("It failed"), failed);
+        return;
+    }
+    const std::string text = end.end == PrintEndDetector::End::Cancelled ?
+                                 // TRN A notification. %1% is the printed file, %2% the printer.
+                                 format(_u8L("Print cancelled: %1% on %2%. Log what went wrong?"), file, print->printer) :
+                                 // TRN A notification. %1% is the printed file, %2% the printer.
+                                 format(_u8L("Print stopped with an error: %1% on %2%. Log what went wrong?"), file, print->printer);
+    // Offered first, as a print that did not complete most likely failed
+    notifications->push_print_result_notification(text, _u8L("It failed"), failed, _u8L("It worked"), worked);
 }
 
 std::string format_entry(const json &e)
@@ -310,10 +458,20 @@ std::string format_entry(const json &e)
         std::strftime(when, sizeof(when), "%Y-%m-%d %H:%M", &tm_local);
     }
     text += std::string(when) + "  " + kind_label(e.value("result", std::string("other")));
-    text += "  -  " + e.value("project", std::string()) + ", " + format(_u8L("plate %1%"), e.value("plate", 1));
-    text += "\n    " + format(_u8L("Layer %1% (Z %2% mm)"), e.value("layer", 0), e.value("z", 0.));
-    // TRN In the print log. %1% is the printer preset, %2% the process preset.
-    text += "\n    " + format(_u8L("Printer: %1%   Process: %2%"), e.value("printer", std::string()), e.value("process", std::string()));
+    // A result logged when a printer ended a print has no project unless the plate sent as its file was found
+    if (e.contains("project"))
+        text += "  -  " + e.value("project", std::string()) + ", " + format(_u8L("plate %1%"), e.value("plate", 1));
+    if (e.contains("file"))
+        // TRN In the print log. %1% is the file a printer printed, %2% the printer.
+        text += "\n    " + format(_u8L("%1% printed on %2%."), e.value("file", std::string()), e.value("device", std::string()));
+    if (e.contains("duration_s") && e["duration_s"].is_number())
+        // TRN In the print log. %1% is how long the printer took, such as "1h23m".
+        text += "\n    " + format(_u8L("The print took %1%."), duration_text(e["duration_s"].get<double>()));
+    if (e.contains("layer"))
+        text += "\n    " + format(_u8L("Layer %1% (Z %2% mm)"), e.value("layer", 0), e.value("z", 0.));
+    if (e.contains("printer"))
+        // TRN In the print log. %1% is the printer preset, %2% the process preset.
+        text += "\n    " + format(_u8L("Printer: %1%   Process: %2%"), e.value("printer", std::string()), e.value("process", std::string()));
     if (e.contains("filament") && e["filament"].is_array()) {
         std::string filaments;
         for (const json &f : e["filament"])
@@ -417,6 +575,46 @@ void show_print_log()
 {
     PrintLogDialog dlg;
     dlg.ShowModal();
+}
+
+std::string sent_print_key(const std::string &file_name)
+{
+    std::string key = file_name;
+    for (bool stripped = true; stripped;) {
+        stripped = false;
+        for (const std::string extension : {".3mf", ".gcode"})
+            if (boost::iends_with(key, extension)) {
+                key.erase(key.size() - extension.size());
+                stripped = true;
+            }
+    }
+    // As MoonrakerPrinterAgent names an upload after its job
+    std::replace_if(key.begin(), key.end(), [](char c) {
+        const auto byte = static_cast<unsigned char>(c);
+        return byte < 0x20 || byte == 0x7F || std::string_view("\"#;*/\\").find(c) != std::string_view::npos;
+    }, '_');
+    key.erase(0, key.find_first_not_of(". "));
+    boost::to_lower(key);
+    return key;
+}
+
+void remember_sent_print(const std::string &file_name, int plate_idx)
+{
+    Plater           *plater = wxGetApp().plater();
+    PartPlate        *plate  = plater != nullptr ? plater->get_partplate_list().get_plate(plate_idx) : nullptr;
+    const std::string key    = sent_print_key(file_name);
+    if (plate == nullptr || key.empty())
+        return;
+    auto &prints = sent_prints();
+    prints.emplace_back(key, plate_settings(*plater, *plate));
+    // A session sends a few prints; past this many the oldest are forgotten
+    if (prints.size() > 100)
+        prints.erase(prints.begin());
+}
+
+void register_print_end_prompt()
+{
+    MoonrakerPrinterAgent::set_print_end_handler([](const MoonrakerPrintEnd &end) { prompt_print_result(end); });
 }
 
 }} // namespace Slic3r::GUI

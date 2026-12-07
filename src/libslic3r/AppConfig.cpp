@@ -574,6 +574,10 @@ void AppConfig::set_defaults()
         set_bool("remember_print_action", false);
     }
 
+    if (get("ask_print_result").empty()) {
+        set_bool("ask_print_result", true);
+    }
+
     if (get("ignore_ext_filament_in_filament_map").empty()){
         set_bool("ignore_ext_filament_in_filament_map", false);
     }

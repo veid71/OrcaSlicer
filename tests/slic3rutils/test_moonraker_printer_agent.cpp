@@ -1,6 +1,7 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -14,6 +15,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -279,6 +281,21 @@ public:
         m_server_info = std::move(result);
     }
 
+    // The objects /printer/objects/list names. Null leaves the endpoint unanswered.
+    void set_objects(nlohmann::json objects)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_objects = std::move(objects);
+    }
+
+    // Sends `status` as a status update on the connections that answer pings.
+    void notify(const nlohmann::json& status)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_notifications.push_back(
+            nlohmann::json{{"jsonrpc", "2.0"}, {"method", "notify_status_update"}, {"params", nlohmann::json::array({status, 0.0})}}.dump());
+    }
+
     // The status the printer reports when the stream subscribes.
     void set_status(nlohmann::json status)
     {
@@ -434,6 +451,9 @@ private:
         } else if (request.target() == "/server/info" && !server_info().is_null()) {
             response.result(http::status::ok);
             response.body() = nlohmann::json{{"result", server_info()}}.dump();
+        } else if (request.target() == "/printer/objects/list" && !objects().is_null()) {
+            response.result(http::status::ok);
+            response.body() = nlohmann::json{{"result", {{"objects", objects()}}}}.dump();
         } else if (request.target() == "/server/files/upload") {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_upload = request.body();
@@ -481,7 +501,17 @@ private:
         read_next();
 
         auto next_notification = std::chrono::steady_clock::now();
+        std::string update;
         while (reading && !wait_for_release(10ms)) {
+            if (!writing) {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                if (!m_notifications.empty()) {
+                    update = m_notifications.front();
+                    m_notifications.erase(m_notifications.begin());
+                    writing = true;
+                    ws.async_write(net::buffer(update), [&](beast::error_code, std::size_t) { writing = false; });
+                }
+            }
             if (chatter && !writing && std::chrono::steady_clock::now() >= next_notification) {
                 writing = true;
                 next_notification += 50ms;
@@ -509,6 +539,12 @@ private:
     {
         std::unique_lock<std::mutex> lock(m_mutex);
         m_changed.wait(lock, [this] { return m_released; });
+    }
+
+    nlohmann::json objects()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_objects;
     }
 
     nlohmann::json server_info()
@@ -540,6 +576,8 @@ private:
     bool m_released     = false;
     nlohmann::json m_disk_usage = {{"total", 8e9}, {"used", 2e9}, {"free", 6e9}};
     nlohmann::json m_server_info;
+    nlohmann::json m_objects;
+    std::vector<std::string> m_notifications;
     nlohmann::json m_status = {{"print_stats", {{"state", "standby"}}}};
     std::string m_upload;
     std::string m_script;
@@ -598,6 +636,36 @@ struct StreamFixture
 
     FakePrinter printer;
     StreamAgent agent{""};
+};
+
+// The "print" object of the first status report from a printer reporting `status`, and listing `objects` unless null
+nlohmann::json first_print_report(const nlohmann::json& status, const nlohmann::json& objects = nullptr)
+{
+    std::promise<std::string> first_report;
+    std::once_flag reported;
+    StreamFixture f(Behavior::AnswersPings);
+    f.printer.set_status(status);
+    f.printer.set_objects(objects);
+    f.agent.set_on_local_message_fn([&](std::string, std::string payload) {
+        std::call_once(reported, [&] { first_report.set_value(payload); });
+    });
+    f.start();
+
+    auto report = first_report.get_future();
+    REQUIRE(report.wait_for(5s) == std::future_status::ready);
+    CHECK(f.stops_within(3s));
+    return nlohmann::json::parse(report.get()).at("print");
+}
+
+// Sets the agents' print end handler for its lifetime
+class ScopedPrintEndHandler
+{
+public:
+    explicit ScopedPrintEndHandler(MoonrakerPrinterAgent::PrintEndHandler handler)
+    {
+        MoonrakerPrinterAgent::set_print_end_handler(std::move(handler));
+    }
+    ~ScopedPrintEndHandler() { MoonrakerPrinterAgent::set_print_end_handler(nullptr); }
 };
 
 PrinterConnectionParams connection_to(const FakePrinter& printer)
@@ -1344,4 +1412,149 @@ TEST_CASE("Moonraker reconnects a saved printer with its own model while another
     CHECK(announcement.at("dev_type") == (saved_identity ? saved_model.model_id : edited_model.model_id));
     CHECK(announcement.at("dev_name") == (saved_identity ? saved_model.name : edited_model.name));
     CHECK(agent.fetch_count == 0);
+}
+
+TEST_CASE("Status reports carry the layers Klipper knows", "[MoonrakerPrinterAgent][StatusStream]")
+{
+    const nlohmann::json print = first_print_report(
+        {{"print_stats", {{"state", "printing"}, {"info", {{"current_layer", 12}, {"total_layer", 200}}}}}});
+    CHECK(print.at("layer_num") == 12);
+    CHECK(print.at("total_layer_num") == 200);
+}
+
+TEST_CASE("Status reports carry no layers where the G-code never set them", "[MoonrakerPrinterAgent][StatusStream]")
+{
+    // Klipper reports nulls until SET_PRINT_STATS_INFO runs, and an old Klipper no info at all
+    const nlohmann::json info = GENERATE(nlohmann::json(nullptr), nlohmann::json{{"current_layer", nullptr}, {"total_layer", nullptr}},
+                                         nlohmann::json{{"current_layer", "12"}, {"total_layer", "200"}});
+    CAPTURE(info.dump());
+    const nlohmann::json print = first_print_report({{"print_stats", {{"state", "printing"}, {"info", info}}}});
+    CHECK_FALSE(print.contains("layer_num"));
+    CHECK_FALSE(print.contains("total_layer_num"));
+}
+
+TEST_CASE("A print whose first layer has not started reports layer 0 of its total", "[MoonrakerPrinterAgent][StatusStream]")
+{
+    const nlohmann::json print = first_print_report(
+        {{"print_stats", {{"state", "printing"}, {"info", {{"current_layer", nullptr}, {"total_layer", 200}}}}}});
+    CHECK(print.at("layer_num") == 0);
+    CHECK(print.at("total_layer_num") == 200);
+}
+
+TEST_CASE("The chamber object is a heater or sensor named after the chamber", "[MoonrakerPrinterAgent][Chamber]")
+{
+    using Objects = std::set<std::string>;
+    // A heater also reports its target, so it wins over a sensor
+    CHECK(MoonrakerPrinterAgent::pick_chamber_object(Objects{"extruder", "temperature_sensor chamber", "heater_generic chamber"}) ==
+          "heater_generic chamber");
+    CHECK(MoonrakerPrinterAgent::pick_chamber_object(Objects{"heater_bed", "temperature_sensor Chamber_Temp"}) ==
+          "temperature_sensor Chamber_Temp");
+    CHECK(MoonrakerPrinterAgent::pick_chamber_object(Objects{"heater_generic hot", "temperature_sensor mcu_temp"}).empty());
+    // Only heaters and sensors are read
+    CHECK(MoonrakerPrinterAgent::pick_chamber_object(Objects{"temperature_fan chamber_fan", "fan_generic chamber_fan"}).empty());
+    CHECK(MoonrakerPrinterAgent::pick_chamber_object(Objects{}).empty());
+}
+
+TEST_CASE("Status reports carry the chamber temperature of a printer with a chamber heater", "[MoonrakerPrinterAgent][Chamber]")
+{
+    const nlohmann::json print = first_print_report(
+        {{"print_stats", {{"state", "printing"}}}, {"heater_generic chamber", {{"temperature", 45.5}, {"target", 60.0}}}},
+        {"print_stats", "virtual_sdcard", "extruder", "heater_bed", "heater_generic chamber"});
+    CHECK_THAT(print.at("chamber_temper").get<double>(), Catch::Matchers::WithinAbs(45.5, 0.01));
+    CHECK_THAT(print.at("ctt").get<double>(), Catch::Matchers::WithinAbs(60.0, 0.01));
+    // The monitor shows a chamber temperature only for a printer that says it reports one
+    CHECK(print.at("support_chamber_temp_display") == true);
+}
+
+TEST_CASE("Status reports of a chamber sensor carry its temperature and no target", "[MoonrakerPrinterAgent][Chamber]")
+{
+    const nlohmann::json print = first_print_report(
+        {{"print_stats", {{"state", "standby"}}}, {"temperature_sensor chamber", {{"temperature", 38.0}}}},
+        {"print_stats", "virtual_sdcard", "extruder", "temperature_sensor chamber"});
+    CHECK_THAT(print.at("chamber_temper").get<double>(), Catch::Matchers::WithinAbs(38.0, 0.01));
+    CHECK_FALSE(print.contains("ctt"));
+}
+
+TEST_CASE("Status reports of a printer without a chamber carry no chamber temperature", "[MoonrakerPrinterAgent][Chamber]")
+{
+    // Listed without a chamber, or not listed at all
+    const nlohmann::json objects = GENERATE(nlohmann::json{"print_stats", "virtual_sdcard", "extruder", "heater_bed"}, nlohmann::json(nullptr));
+    CAPTURE(objects.dump());
+    const nlohmann::json print = first_print_report({{"print_stats", {{"state", "standby"}}}}, objects);
+    CHECK_FALSE(print.contains("chamber_temper"));
+    CHECK_FALSE(print.contains("ctt"));
+    CHECK_FALSE(print.contains("support_chamber_temp_display"));
+}
+
+TEST_CASE("A print that ends is reported once", "[MoonrakerPrinterAgent][PrintEnd]")
+{
+    using End = PrintEndDetector::End;
+    PrintEndDetector detector;
+    CHECK(detector.update("standby") == End::None);
+    CHECK(detector.update("printing") == End::None);
+    CHECK(detector.update("paused") == End::None);
+    CHECK(detector.update("printing") == End::None);
+    CHECK(detector.update("complete") == End::Complete);
+    // Klipper keeps reporting the finished state until the next print
+    CHECK(detector.update("complete") == End::None);
+    CHECK(detector.update("") == End::None);
+    CHECK(detector.update("complete") == End::None);
+}
+
+TEST_CASE("A printer first seen with a finished print reports no end", "[MoonrakerPrinterAgent][PrintEnd]")
+{
+    using End = PrintEndDetector::End;
+    const std::string state = GENERATE("complete", "cancelled", "error");
+    CAPTURE(state);
+    PrintEndDetector detector;
+    CHECK(detector.update(state) == End::None);
+    CHECK(detector.update(state) == End::None);
+}
+
+TEST_CASE("A cancelled or failed print is reported as such", "[MoonrakerPrinterAgent][PrintEnd]")
+{
+    using End = PrintEndDetector::End;
+    auto [state, end] = GENERATE(table<std::string, End>({{"cancelled", End::Cancelled}, {"error", End::Error}}));
+    CAPTURE(state);
+    PrintEndDetector detector;
+    CHECK(detector.update("printing") == End::None);
+    CHECK(detector.update(state) == end);
+    CHECK(detector.update(state) == End::None);
+}
+
+TEST_CASE("A print seen before the printer is connected anew is not reported", "[MoonrakerPrinterAgent][PrintEnd]")
+{
+    using End = PrintEndDetector::End;
+    PrintEndDetector detector;
+    CHECK(detector.update("printing") == End::None);
+    detector.reset();
+    CHECK(detector.update("complete") == End::None);
+}
+
+TEST_CASE("A printer reports the end of a print it was seen running", "[MoonrakerPrinterAgent][PrintEnd]")
+{
+    std::promise<MoonrakerPrintEnd> ended;
+    std::once_flag                  ended_once;
+    ScopedPrintEndHandler           handler([&](const MoonrakerPrintEnd& end) { std::call_once(ended_once, [&] { ended.set_value(end); }); });
+
+    // The printer is printing when the stream subscribes, then reports the print complete
+    StreamFixture f(Behavior::AnswersPings);
+    f.printer.set_status({{"print_stats", {{"state", "printing"}, {"filename", "sub/cube.gcode"}, {"total_duration", 3600.0}}}});
+    std::promise<void> printing;
+    std::once_flag     reported;
+    f.agent.set_on_local_message_fn([&](std::string, std::string) { std::call_once(reported, [&] { printing.set_value(); }); });
+    // Runs the handler at once, where the app queues it to its UI thread
+    f.agent.set_queue_on_main_fn([](std::function<void()> fn) { fn(); });
+    f.start();
+    REQUIRE(printing.get_future().wait_for(5s) == std::future_status::ready);
+    f.printer.notify({{"print_stats", {{"state", "complete"}, {"total_duration", 3700.0}}}});
+
+    auto end = ended.get_future();
+    REQUIRE(end.wait_for(5s) == std::future_status::ready);
+    const MoonrakerPrintEnd print_end = end.get();
+    CHECK(print_end.end == PrintEndDetector::End::Complete);
+    CHECK(print_end.dev_id == "printer");
+    CHECK(print_end.filename == "sub/cube.gcode");
+    CHECK_THAT(print_end.total_duration, Catch::Matchers::WithinAbs(3700.0, 0.01));
+    CHECK(f.stops_within(3s));
 }

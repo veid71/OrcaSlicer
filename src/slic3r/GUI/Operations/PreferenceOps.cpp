@@ -336,6 +336,11 @@ std::vector<Preference> build_table()
     t.checkbox("remember_print_action", L("Remember last print action"),
                {L("If enabled, OrcaSlicer will remember the last selected option in the print button's dropdown (e.g. Print, Export plate "
                   "sliced file, Export G-code file) and use it as the default on next startup.")});
+    t.checkbox("ask_print_result", L("Ask how a print went when it finishes"),
+               {L("If enabled, a notification asks how a print went when a printer monitored in the Device tab (Klipper with "
+                  "Moonraker) finishes, cancels or stops it, and logs the answer in the print log with the settings the file was "
+                  "sliced with.")})
+        .fallback = "true";
 
     //// BEHAVIOUR > Preview
     t.section(kBehaviour, L("Preview"));

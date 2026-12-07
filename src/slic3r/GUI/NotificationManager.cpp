@@ -2506,6 +2506,39 @@ void NotificationManager::PreviewSlowRenderNotification::render_text(ImGuiWrappe
 	});
 }
 
+void NotificationManager::PrintResultNotification::init()
+{
+	PopNotification::init();
+	// A row for each link, so that a long translation of one does not push the other out.
+	m_lines_count = m_lines_count + 2;
+}
+
+void NotificationManager::PrintResultNotification::render_text(ImGuiWrapper& imgui,
+	const float win_size_x, const float win_size_y,
+	const float win_pos_x, const float win_pos_y)
+{
+	const float x_offset = m_left_indentation;
+	const float action_y = render_text_lines(imgui);
+	// Run after this frame, as a modal dialog must not open while the notification is drawn
+	const auto answer = [this](const std::function<void()>& callback) {
+		if (callback)
+			wxGetApp().CallAfter(callback);
+		close();
+	};
+	render_hyperlink_action(imgui, x_offset, action_y, m_first_text, "##print_result_first", [&] { answer(m_first); });
+	render_hyperlink_action(imgui, x_offset, action_y + m_line_height, m_second_text, "##print_result_second", [&] { answer(m_second); });
+}
+
+void NotificationManager::push_print_result_notification(const std::string& text,
+	const std::string& first_text, std::function<void()> first,
+	const std::string& second_text, std::function<void()> second)
+{
+	// Stays until answered or closed: the print it asks about may have ended while nobody watched
+	NotificationData data{ NotificationType::PrintResultPrompt, NotificationLevel::RegularNotificationLevel, 0, text };
+	push_notification_data(std::make_unique<NotificationManager::PrintResultNotification>(
+		data, m_id_provider, m_evt_handler, first_text, std::move(first), second_text, std::move(second)), 0);
+}
+
 void NotificationManager::OrcaSyncConflictNotification::init()
 {
 	PopNotification::init();

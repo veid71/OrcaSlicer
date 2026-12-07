@@ -9,11 +9,26 @@ class ImGuiWrapper;
 // A log of how prints came out, kept in print_log.json in the data directory. Each entry records the
 // result (success or a kind of failure), the layer it was noticed at, notes, the presets and every setting
 // changed from their system presets, so failures can be traced back to the settings that printed them.
+// An entry logged when a monitored printer ends a print records the file, the printer and the print's times
+// instead of a layer, and the settings only when a plate was sent as that file in this session.
 
 // The "Log print result" button of the G-code preview legend, for the plate shown, at the given layer.
 void render_print_log_legend(ImGuiWrapper &imgui, float window_padding, int layer_number, double layer_z);
 
 // File > Print Log: shows the logged results, newest first.
 void show_print_log();
+
+// Remembers, for this session, the settings plate `plate_idx` (0-based) was sliced with as it is sent to a printer under
+// `file_name`, so that a result logged when the printer reports that file ended is linked to them. UI thread.
+void remember_sent_print(const std::string &file_name, int plate_idx);
+
+// The name a file sent to a printer and the file a printer reports are matched by: `file_name` (with no folder) without
+// its .gcode and .3mf extensions and leading dots and spaces, the characters a Moonraker upload replaces replaced as it
+// does, in lower case.
+std::string sent_print_key(const std::string &file_name);
+
+// Asks, unless turned off in the preferences, how a print went when a monitored Moonraker printer ends it, and logs the
+// answer. Called once the main frame exists.
+void register_print_end_prompt();
 
 }} // namespace Slic3r::GUI

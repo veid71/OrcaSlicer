@@ -207,6 +207,8 @@ enum class NotificationType
     ProjectAutoSaved,
     // A project auto-save could not write the file, or would have had to ask first. Shown once until a save succeeds.
     ProjectAutoSaveFailed,
+    // A monitored printer ended a print: asks how it went, for the print log. One per print.
+    PrintResultPrompt,
     NotificationTypeCount
 
 };
@@ -332,6 +334,11 @@ public:
 	// fps is the measured frame rate, shown in the text.
 	// mode: the drag mode the notification offers, "shell" or "solid"
 	void push_preview_slow_render_notification(int fps, const std::string& mode);
+	// Asks how a print went, with a link for each of two answers, one per row. Each callback runs from the event loop
+	// once the notification closes, so it may show a modal dialog.
+	void push_print_result_notification(const std::string& text,
+		const std::string& first_text, std::function<void()> first,
+		const std::string& second_text, std::function<void()> second);
 	void push_orca_sync_conflict_notification(const std::string& text,
 		int conflict_code,
 		std::function<bool(wxEvtHandler*)> pull_callback,
@@ -992,6 +999,35 @@ private:
 		std::string m_mode;
 	};
 
+	class PrintResultNotification : public PopNotification
+	{
+	public:
+		PrintResultNotification(const NotificationData& n, NotificationIDProvider& id_provider, wxEvtHandler* evt_handler,
+			std::string first_text, std::function<void()> first,
+			std::string second_text, std::function<void()> second)
+			: PopNotification(n, id_provider, evt_handler)
+			, m_first_text(std::move(first_text))
+			, m_first(std::move(first))
+			, m_second_text(std::move(second_text))
+			, m_second(std::move(second))
+		{
+			m_multiline = true;
+		}
+	protected:
+		void init() override;
+		void render_text(ImGuiWrapper& imgui,
+			const float win_size_x, const float win_size_y,
+			const float win_pos_x, const float win_pos_y) override;
+		// Collapsed, the window would hide the links with nothing to bring them back.
+		void render_minimize_button(ImGuiWrapper& /*imgui*/,
+			const float /*win_pos_x*/, const float /*win_pos_y*/) override { m_minimize_b_visible = false; }
+
+		std::string           m_first_text;
+		std::function<void()> m_first;
+		std::string           m_second_text;
+		std::function<void()> m_second;
+	};
+
 	class OrcaSyncConflictNotification : public PopNotification
 	{
 	public:
@@ -1145,7 +1181,9 @@ private:
         NotificationType::ValidateWarning,
         // A published file load can produce several distinct 3MF warnings (invalid values,
         // skipped settings, changed slots); let them stack rather than clobber each other.
-        NotificationType::BBL3MFInfo
+        NotificationType::BBL3MFInfo,
+        // One per printer and file
+        NotificationType::PrintResultPrompt
 	};
 	//prepared (basic) notifications
 	// non-static so its not loaded too early. If static, the translations wont load correctly.

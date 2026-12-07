@@ -3293,7 +3293,7 @@ void StatusPanel::update_temp_ctrl(MachineObject *obj)
     }
 
     // support current temp for chamber
-    if (obj->get_printer_series() == PrinterSeries::SERIES_X1)
+    if (obj->get_printer_series() == PrinterSeries::SERIES_X1 || obj->GetConfig()->ReportsChamberTemp())
     {
         m_tempCtrl_chamber->SetCurrTemp(obj->chamber_temp);
     }

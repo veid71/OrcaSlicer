@@ -25,6 +25,34 @@ class PresetBundle;
 
 namespace Slic3r {
 
+// Tells, from the print_stats states a printer reports in turn, when a print it was seen running ends. A printer that is
+// already finished when it is first seen, or that keeps reporting the same end, ends nothing.
+class PrintEndDetector
+{
+public:
+    enum class End { None, Complete, Error, Cancelled };
+
+    // Feeds the next state Klipper reports ("printing", "complete" ...); an empty state is ignored
+    End update(const std::string& state);
+    // Forgets the print seen, as for a printer connected anew
+    void reset() { m_running = false; }
+
+private:
+    bool m_running = false; // A print was seen printing or paused, and has not ended since
+};
+
+// A print a Moonraker printer reported ended, as handed to the print end handler
+struct MoonrakerPrintEnd
+{
+    std::string           dev_id;
+    std::string           printer_name;
+    std::string           filename; // print_stats.filename: the file's path in the gcodes root
+    PrintEndDetector::End end            = PrintEndDetector::End::None;
+    double                total_duration = -1.; // Seconds from the print's start to its end, pauses included; -1: unknown
+    double                print_duration = -1.; // Seconds spent printing; -1: unknown
+    std::int64_t          end_time       = 0;   // When the end was seen, in seconds since the epoch
+};
+
 class MoonrakerPrinterAgent : public IPrinterAgent
 {
 public:
@@ -74,6 +102,14 @@ public:
     // Pull-mode agent (on-demand filament sync)
     FilamentSyncMode get_filament_sync_mode() const override { return FilamentSyncMode::pull; }
     bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) override;
+
+    // Runs on the UI thread, through the queue the app registered, for each print a connected printer ends. Null: none.
+    using PrintEndHandler = std::function<void(const MoonrakerPrintEnd&)>;
+    static void set_print_end_handler(PrintEndHandler handler);
+
+    // The Klipper object holding the chamber's temperature among a printer's objects: a heater_generic, else a
+    // temperature_sensor, whose name contains "chamber" in any case. Empty when there is none.
+    static std::string pick_chamber_object(const std::set<std::string>& objects);
 
     // JSON helper methods
     static std::string safe_json_string(const nlohmann::json& obj, const char* key);
@@ -213,6 +249,8 @@ private:
     bool refresh_storage(const std::string& base_url, const std::string& api_key);
     void update_status_cache(const nlohmann::json& updates);
     nlohmann::json build_print_payload_locked() const;
+    // Hands a print the printer has just ended to the print end handler on the UI thread
+    void dispatch_print_end(MoonrakerPrintEnd print_end);
 
     // Print control helpers
     int pause_print(const std::string& dev_id);
@@ -257,6 +295,8 @@ private:
 
     std::atomic<int>       next_jsonrpc_id{1};
     std::set<std::string>  available_objects;  // Track for feature detection
+    std::string            chamber_object;     // The Klipper object subscribed for the chamber temperature, or empty
+    PrintEndDetector       print_end_detector; // Guarded by payload_mutex, like the status it is fed
     std::atomic<bool>      has_storage{false}; // The gcodes root has free space
 
     std::atomic<bool>   ws_stop{false};

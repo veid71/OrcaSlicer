@@ -22,6 +22,7 @@
 #include <nlohmann/json.hpp>
 #include <wx/string.h>
 #include "slic3r/GUI/PartPlate.hpp"
+#include "slic3r/GUI/PrintLog.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include <memory>
 #include <exception>
@@ -731,6 +732,20 @@ void PrintJob::process(Ctl &ctl)
         wxQueueEvent(m_plater, evt);
         m_job_finished = true;
         m_lifecycle_success = true;
+
+        if (m_print_type == "from_normal" && curr_plate_idx > 0) {
+            // A Moonraker printer stores the file under the job's name, or the sent file's when the job has none. Remembered so
+            // that a result logged when the printer reports the file ended is linked to the plate's settings.
+            std::string name = params.project_name;
+            if (name.empty()) {
+                const size_t slash = params.filename.find_last_of("/\\");
+                name = slash == std::string::npos ? params.filename : params.filename.substr(slash + 1);
+            }
+            wxGetApp().CallAfter([name, plate_idx = curr_plate_idx - 1] {
+                if (!wxGetApp().is_closing())
+                    remember_sent_print(name, plate_idx);
+            });
+        }
     }
 }
 
