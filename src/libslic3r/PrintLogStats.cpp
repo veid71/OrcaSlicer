@@ -36,13 +36,13 @@ std::string string_of(const json &entry, const char *key)
     return it != entry.end() && it->is_string() ? it->get<std::string>() : std::string();
 }
 
-struct Line
+struct FitLine
 {
     double a;
     double b;
 };
 
-Line least_squares(const std::vector<std::pair<double, double>> &pts)
+FitLine least_squares(const std::vector<std::pair<double, double>> &pts)
 {
     const double n  = double(pts.size());
     double       mx = 0., my = 0.;
@@ -82,7 +82,7 @@ PrintTimeCorrection fit_print_time_correction(const std::vector<std::pair<double
     if (pts.size() < kMinPrintsForTimeCorrection)
         return {};
 
-    Line line = least_squares(pts);
+    FitLine line = least_squares(pts);
 
     // Leave out prints much further off the line than the others, then fit again.
     std::vector<double> residuals;

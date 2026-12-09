@@ -409,6 +409,14 @@ if (MSVC)
             message(FATAL_ERROR "Visual Studio 2019 16.8 (MSVC 19.28) or newer is required; detected MSVC ${MSVC_VERSION}.")
         endif ()
         add_compile_options(/Zc:lambda)
+        # The legacy preprocessor stops with C1009 "macros nested too deeply" on the
+        # option list of PrintRegionConfig in PrintConfig.hpp (over 230 entries); the
+        # conforming one has no such limit. Requires VS2019 16.5 or newer.
+        add_compile_options(/Zc:preprocessor)
+        # Leave unreferenced inline functions out of the object files. Without it the
+        # objects of libslic3r_gui add up to more than 4 GB and lib.exe stops with
+        # LNK1248 "image size exceeds maximum allowable size".
+        add_compile_options(/Zc:inline)
     endif ()
     # /bigobj (Increase Number of Sections in .Obj file)
     add_compile_options(-bigobj)
