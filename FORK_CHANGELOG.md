@@ -11,6 +11,13 @@ same as upstream's.
 
 Nothing at the moment.
 
+## 2026-12-08: Windows build
+
+- **Builds with Visual Studio** (e0d3b64e4): the setup script's build stopped on three errors MSVC hits and other
+  compilers don't. The settings list in PrintConfig.hpp is too long for MSVC's legacy preprocessor (now
+  `/Zc:preprocessor`); the user interface library came to over 4 GB, more than lib.exe allows (now `/Zc:inline`,
+  1.96 GB); and the print log's own `Line` clashed with Slic3r's (renamed `FitLine`).
+
 ## 2026-12-07: bug hunt, round 10
 
 Reviewed everything added since round 9. Fixed:
