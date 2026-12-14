@@ -6872,8 +6872,12 @@ void ObjectList::stack_copies()
     }
     take_snapshot(_u8L("Stack copies"));
     const StackCopiesResult result = stack_object_copies(*object, params);
-    if (result.status != StackCopiesResult::Status::Stacked)
+    if (result.status != StackCopiesResult::Status::Stacked) {
+        // Its bottom has no area to stand a separator on; the object is unchanged.
+        MessageDialog(wxGetApp().mainframe, _L("This object can't be stacked: it has no part at least one layer high."), _L("Stack Copies"),
+                      wxOK | wxICON_WARNING).ShowModal();
         return;
+    }
 
     object->ensure_on_bed();
     add_volumes_to_object_in_list(size_t(obj_idx));
