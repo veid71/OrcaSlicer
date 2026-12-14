@@ -11,6 +11,18 @@ same as upstream's.
 
 Nothing at the moment.
 
+## 2026-12-14: stack copies
+
+- **Stack Copies** (right-click an object > Stack Copies...): prints copies of a short part on top of each other,
+  each on a few layers of a filament that doesn't stick to the part's (PETG between PLA), so they come apart after
+  printing and a batch uses the printer's height instead of its bed. Choose the number of copies, the separator
+  filament (one of another type is offered first, PETG where there is one) and the separator thickness in layers;
+  the dialog shows the stack's height against the printer's. The copies and separators become parts of the one
+  object, lined up with its layers, and the object prints with "Interface shells" on so each copy keeps proper top
+  and bottom surfaces. Best for parts with a flat top and bottom; a narrower top is warned about. Not for objects
+  with variable layer height, or with instances turned differently. Works on any multi-filament printer; on a tool
+  changer like the Snapmaker U1 the filament changes cost no purge. Undo removes the stack. (cbf45c6f8)
+
 ## 2026-12-08: Windows build
 
 - **Builds with Visual Studio** (e0d3b64e4): the setup script's build stopped on three errors MSVC hits and other
