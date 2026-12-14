@@ -19,8 +19,9 @@ class StackCopiesDialog : public DPIDialog
 {
 public:
     // `filaments` names each filament in the project, first to last; `separator_filament` (1-based) is selected first.
+    // The object's own `object_filament` can't be the separator's: the two would print as one block.
     StackCopiesDialog(wxWindow *parent, double object_height, double layer_height, double first_layer_height, double printable_height,
-                      const std::vector<wxString> &filaments, unsigned separator_filament);
+                      const std::vector<wxString> &filaments, unsigned separator_filament, unsigned object_filament);
 
     StackCopiesParams params() const;
 
@@ -34,6 +35,7 @@ private:
     double        m_layer_height;
     double        m_first_layer_height;
     double        m_printable_height;
+    unsigned      m_object_filament;
     SpinInput    *m_copies{nullptr};
     ComboBox     *m_filament{nullptr};
     SpinInput    *m_layers{nullptr};

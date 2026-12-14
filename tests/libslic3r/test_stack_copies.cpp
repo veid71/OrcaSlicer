@@ -158,3 +158,13 @@ TEST_CASE("The stack height counts each copy and separator", "[StackCopies]")
     CHECK_THAT(stacked_height(5., params(2)), WithinAbs(10.4, 1e-9));
     CHECK_THAT(stacked_height(5., params(4)), WithinAbs(4 * 5. + 3 * 0.4, 1e-9));
 }
+
+TEST_CASE("A mirrored instance's separator faces outwards", "[StackCopies]")
+{
+    Model        model;
+    ModelObject *object = add_box(model, 5.);
+    object->instances.front()->set_mirror(Vec3d(-1., 1., 1.));
+    REQUIRE(stack_object_copies(*object, params(2)).status == StackCopiesResult::Status::Stacked);
+    CHECK(its_volume(object->volumes[1]->mesh().its) > 0.f);
+    CHECK_THAT(z_span(*object, *object->volumes[2]).first, WithinAbs(5.4, 1e-4));
+}

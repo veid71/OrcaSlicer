@@ -20,12 +20,14 @@ constexpr int MAX_SEPARATOR_LAYERS = 10;
 } // namespace
 
 StackCopiesDialog::StackCopiesDialog(wxWindow *parent, double object_height, double layer_height, double first_layer_height,
-                                     double printable_height, const std::vector<wxString> &filaments, unsigned separator_filament)
+                                     double printable_height, const std::vector<wxString> &filaments, unsigned separator_filament,
+                                     unsigned object_filament)
     : DPIDialog(parent, wxID_ANY, _L("Stack Copies"), wxDefaultPosition, wxDefaultSize, wxCAPTION | wxCLOSE_BOX)
     , m_object_height(object_height)
     , m_layer_height(layer_height)
     , m_first_layer_height(first_layer_height)
     , m_printable_height(printable_height)
+    , m_object_filament(object_filament)
 {
     SetBackgroundColour(*wxWHITE);
     SetFont(Label::Body_14);
@@ -72,6 +74,7 @@ StackCopiesDialog::StackCopiesDialog(wxWindow *parent, double object_height, dou
         spin->Bind(wxEVT_SPINCTRL, [this](wxCommandEvent &) { update_height(); });
         spin->Bind(EVT_SPINCTRL_TEXT, [this](wxCommandEvent &) { update_height(); });
     }
+    m_filament->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent &) { update_height(); });
     update_height();
 
     SetSizerAndFit(sizer);
@@ -92,9 +95,13 @@ StackCopiesParams StackCopiesDialog::params() const
 
 void StackCopiesDialog::update_height()
 {
-    const double height = stacked_height(m_object_height, params());
+    const StackCopiesParams params = this->params();
+    const double height = stacked_height(m_object_height, params);
     const bool   fits   = m_printable_height <= 0. || height <= m_printable_height + EPSILON;
-    if (m_printable_height > 0.)
+    const bool   other  = params.separator_filament != m_object_filament;
+    if (!other)
+        m_height->SetLabel(_L("Choose a separator filament other than the object's own: the copies would stick to it."));
+    else if (m_printable_height > 0.)
         // TRN In the Stack Copies dialog: %1% and %2% are heights in millimetres.
         m_height->SetLabel(format_wxstr(fits ? _L("The stack is %1% mm high; the printer prints up to %2% mm.") :
                                                _L("The stack is %1% mm high, more than the %2% mm the printer can print."),
@@ -102,9 +109,10 @@ void StackCopiesDialog::update_height()
     else
         // TRN In the Stack Copies dialog: %1% is a height in millimetres.
         m_height->SetLabel(format_wxstr(_L("The stack is %1% mm high."), wxString::Format("%.2f", height)));
-    m_height->SetForegroundColour(fits ? wxColour(0x6B, 0x6B, 0x6B) : wxColour(0xE1, 0x4B, 0x4B));
+    const wxColour normal = wxGetApp().dark_mode() ? wxColour(0xC0, 0xC0, 0xC0) : wxColour(0x6B, 0x6B, 0x6B);
+    m_height->SetForegroundColour(fits && other ? normal : wxColour(0xE1, 0x4B, 0x4B));
     m_height->Wrap(FromDIP(440));
-    m_ok->Enable(fits);
+    m_ok->Enable(fits && other);
     Layout();
 }
 

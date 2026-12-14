@@ -91,36 +91,40 @@ double stacked_height(double object_height, const StackCopiesParams &params)
     return copy_bottom(size_t(params.copies - 1), object_height, params) + object_height;
 }
 
+StackCopiesResult::Status check_stackable(const ModelObject &object, const StackCopiesParams &params)
+{
+    if (!params_valid(params) || object.instances.empty())
+        return StackCopiesResult::Status::BadParams;
+    if (object.has_custom_layering())
+        return StackCopiesResult::Status::CustomLayering;
+    const Transform3d linear = object.instances.front()->get_matrix_no_offset();
+    for (const ModelInstance *instance : object.instances)
+        if (!instance->get_matrix_no_offset().isApprox(linear, 1e-9))
+            return StackCopiesResult::Status::MixedInstances;
+    TriangleMesh placed = object.raw_mesh();
+    if (placed.empty())
+        return StackCopiesResult::Status::NoParts;
+    placed.transform(linear);
+    if (placed.bounding_box().size().z() < params.layer_height)
+        return StackCopiesResult::Status::TooThin;
+    return StackCopiesResult::Status::Stacked;
+}
+
 StackCopiesResult stack_object_copies(ModelObject &object, const StackCopiesParams &params)
 {
     StackCopiesResult result;
-    if (!params_valid(params) || object.instances.empty())
+    result.status = check_stackable(object, params);
+    if (result.status != StackCopiesResult::Status::Stacked)
         return result;
-    if (object.has_custom_layering()) {
-        result.status = StackCopiesResult::Status::CustomLayering;
-        return result;
-    }
-    // The instances share the volumes, so the copies sit above every instance only where all are turned the same way.
-    const Transform3d linear = object.instances.front()->get_matrix_no_offset();
-    for (const ModelInstance *instance : object.instances)
-        if (!instance->get_matrix_no_offset().isApprox(linear, 1e-9)) {
-            result.status = StackCopiesResult::Status::MixedInstances;
-            return result;
-        }
+    result.status = StackCopiesResult::Status::BadParams;
 
-    // The parts as placed on the bed, relative to the instance's position
-    TriangleMesh placed = object.raw_mesh();
-    if (placed.empty()) {
-        result.status = StackCopiesResult::Status::NoParts;
-        return result;
-    }
+    // The parts as placed on the bed, relative to the instance's position. The instances share the volumes, so all
+    // are turned the same way (check_stackable()).
+    const Transform3d linear = object.instances.front()->get_matrix_no_offset();
+    TriangleMesh      placed = object.raw_mesh();
     placed.transform(linear);
     const BoundingBoxf3 box    = placed.bounding_box();
     const double        height = box.size().z();
-    if (height < params.layer_height) {
-        result.status = StackCopiesResult::Status::TooThin;
-        return result;
-    }
 
     // Each separator has the object's footprint, so the copy on it stands on it everywhere.
     const double near_bottom = box.min.z() + std::min(params.first_layer_height, height) / 2.;
@@ -145,8 +149,9 @@ StackCopiesResult stack_object_copies(ModelObject &object, const StackCopiesPara
         const double bottom = copy_bottom(copy, height, params);
 
         TriangleMesh separator_mesh(extrude_expolygons(footprint, box.min.z() + bottom - separator, box.min.z() + bottom));
-        separator_mesh.transform(to_object);
-        ModelVolume *sep = object.add_volume(std::move(separator_mesh), ModelVolumeType::MODEL_PART, false);
+        // A mirrored instance's inverse is left-handed: keep the triangles facing out.
+        separator_mesh.transform(to_object, true);
+        ModelVolume *sep = object.add_volume(std::move(separator_mesh), ModelVolumeType::MODEL_PART);
         sep->name        = "Separator " + std::to_string(copy);
         sep->config.set_key_value("extruder", new ConfigOptionInt(int(params.separator_filament)));
 

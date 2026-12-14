@@ -22,6 +22,10 @@ Nothing at the moment.
   and bottom surfaces. Best for parts with a flat top and bottom; a narrower top is warned about. Not for objects
   with variable layer height, or with instances turned differently. Works on any multi-filament printer; on a tool
   changer like the Snapmaker U1 the filament changes cost no purge. Undo removes the stack. (cbf45c6f8)
+- **Review fixes:** the layout follows the raft (on a raft the object's first layer is a normal layer high), a
+  mirrored object's separators face outwards, the object's own filament can't be chosen as the separator's, the dialog
+  reads well in dark mode, and a stack that can't be made leaves no undo step. Note: the stack is laid out for the
+  layer heights set when it is made; change them and stack again.
 
 ## 2026-12-08: Windows build
 

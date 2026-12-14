@@ -6822,7 +6822,10 @@ void ObjectList::stack_copies()
     const DynamicPrintConfig &print_config = bundle.prints.get_edited_preset().config;
     const double layer_height       = object->config.has("layer_height") ? object->config.get().opt_float("layer_height") :
                                                                            print_config.opt_float("layer_height");
-    const double first_layer_height = print_config.opt_float("initial_layer_print_height");
+    // On a raft the object's first layer is as high as the others (SlicingParameters::create_from_config()).
+    const int    raft_layers        = object->config.has("raft_layers") ? object->config.get().opt_int("raft_layers") :
+                                                                          print_config.opt_int("raft_layers");
+    const double first_layer_height = raft_layers > 0 ? layer_height : print_config.opt_float("initial_layer_print_height");
     const DynamicPrintConfig &printer_config = bundle.printers.get_edited_preset().config;
     const double printable_height = printer_config.has("printable_height") ? printer_config.opt_float("printable_height") : 0.;
 
@@ -6837,21 +6840,22 @@ void ObjectList::stack_copies()
     const int    object_filament = object->config.has("extruder") && object->config.extruder() > 0 ? object->config.extruder() : 1;
     const size_t object_idx      = size_t(std::min<int>(object_filament, int(types.size())) - 1);
     unsigned     separator       = object_idx == 0 ? 2 : 1;
+    bool         found           = false;
     for (size_t idx = 0; idx < types.size(); ++idx)
-        if (idx != object_idx && types[idx] != types[object_idx] && (separator == (object_idx == 0 ? 2u : 1u) || types[idx] == "PETG")) {
+        if (idx != object_idx && types[idx] != types[object_idx] && (!found || types[idx] == "PETG")) {
             separator = unsigned(idx + 1);
+            found     = true;
             if (types[idx] == "PETG")
                 break;
         }
 
     StackCopiesDialog dlg(wxGetApp().mainframe, object->instance_bounding_box(0).size().z(), layer_height, first_layer_height,
-                          printable_height, names, separator);
+                          printable_height, names, separator, unsigned(object_idx + 1));
     if (dlg.ShowModal() != wxID_OK)
         return;
 
-    take_snapshot(_u8L("Stack copies"));
-    const StackCopiesResult result = stack_object_copies(*object, dlg.params());
-    switch (result.status) {
+    const StackCopiesParams params = dlg.params();
+    switch (check_stackable(*object, params)) {
     case StackCopiesResult::Status::Stacked: break;
     case StackCopiesResult::Status::CustomLayering:
         MessageDialog(wxGetApp().mainframe, _L("This object uses a variable layer height or layer ranges, so the copies can't be lined up with its layers. Remove them, then stack the copies."),
@@ -6866,6 +6870,10 @@ void ObjectList::stack_copies()
                       wxOK | wxICON_WARNING).ShowModal();
         return;
     }
+    take_snapshot(_u8L("Stack copies"));
+    const StackCopiesResult result = stack_object_copies(*object, params);
+    if (result.status != StackCopiesResult::Status::Stacked)
+        return;
 
     object->ensure_on_bed();
     add_volumes_to_object_in_list(size_t(obj_idx));

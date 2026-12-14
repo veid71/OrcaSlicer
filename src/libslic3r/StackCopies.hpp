@@ -17,7 +17,7 @@ struct StackCopiesParams
     unsigned separator_filament = 2;   // the separators' filament, 1-based
     int      separator_layers   = 2;   // separator thickness in layers; at least 1
     double   layer_height       = 0.2; // the object's layer height
-    double   first_layer_height = 0.2;
+    double   first_layer_height = 0.2; // the height of the object's first layer: the layer height where it is on a raft
 };
 
 struct StackCopiesResult
@@ -38,6 +38,9 @@ struct StackCopiesResult
 // The height of a stack of `params.copies` copies of an object `object_height` high, as stack_object_copies() lays it
 // out: each separator starts at the layer boundary nearest the top of the copy below it.
 double stacked_height(double object_height, const StackCopiesParams &params);
+
+// Whether stack_object_copies() can stack `object`: Stacked where it can, otherwise the reason it would give.
+StackCopiesResult::Status check_stackable(const ModelObject &object, const StackCopiesParams &params);
 
 // Adds `params.copies - 1` copies of every volume of `object` above it, each on a separator of `params.separator_layers`
 // layers of `params.separator_filament` in the shape of the object's footprint, and turns on interface shells.
