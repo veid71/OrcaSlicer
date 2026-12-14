@@ -7,6 +7,7 @@
 #include "libslic3r/TriangleMesh.hpp"
 
 #include <cmath>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -167,4 +168,18 @@ TEST_CASE("A mirrored instance's separator faces outwards", "[StackCopies]")
     REQUIRE(stack_object_copies(*object, params(2)).status == StackCopiesResult::Status::Stacked);
     CHECK(its_volume(object->volumes[1]->mesh().its) > 0.f);
     CHECK_THAT(z_span(*object, *object->volumes[2]).first, WithinAbs(5.4, 1e-4));
+}
+
+TEST_CASE("Every stacked copy is a volume of its own", "[StackCopies]")
+{
+    // The slicer keeps the slices of a volume by its ID: a copy sharing the original's would print as the original.
+    Model        model;
+    ModelObject *object = add_box(model, 5.);
+    REQUIRE(stack_object_copies(*object, params(3)).status == StackCopiesResult::Status::Stacked);
+    std::set<size_t> ids;
+    for (const ModelVolume *volume : object->volumes) {
+        ids.insert(volume->id().id);
+        ids.insert(volume->config.id().id);
+    }
+    CHECK(ids.size() == 2 * object->volumes.size());
 }

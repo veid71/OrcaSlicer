@@ -26,6 +26,8 @@ Nothing at the moment.
   mirrored object's separators face outwards, the object's own filament can't be chosen as the separator's, the dialog
   reads well in dark mode, and a stack that can't be made leaves no undo step. Note: the stack is laid out for the
   layer heights set when it is made; change them and stack again.
+- **Build fix:** the first build showed the upper copies didn't print: a copied part kept the original's ID, and the
+  slicer reuses a part's slices by its ID. Each copy now gets its own (painted modifiers stay on their own part).
 
 ## 2026-12-08: Windows build
 

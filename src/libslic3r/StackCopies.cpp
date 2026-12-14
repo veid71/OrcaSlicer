@@ -4,6 +4,7 @@
 #include "ExPolygon.hpp"
 #include "Geometry.hpp"
 #include "Model.hpp"
+#include "ObjectID.hpp"
 #include "PrintConfig.hpp"
 #include "Tesselate.hpp"
 #include "TriangleMesh.hpp"
@@ -11,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -155,14 +157,32 @@ StackCopiesResult stack_object_copies(ModelObject &object, const StackCopiesPara
         sep->name        = "Separator " + std::to_string(copy);
         sep->config.set_key_value("extruder", new ConfigOptionInt(int(params.separator_filament)));
 
+        std::map<ObjectID, ObjectID> copied_ids; // an original volume's ID -> its copy's in this copy
+        std::vector<ModelVolume *>   added_volumes;
         for (size_t idx = 0; idx < originals; ++idx) {
             const ModelVolume &original = *object.volumes[idx];
             ModelVolume       *added    = object.add_volume(original);
+            // A copied volume keeps the original's IDs, and the slicer reuses the slices of a volume by its ID. Renewing
+            // a part's ID moves the painted modifiers on it to the new ID: they stay on the original.
+            std::vector<ModelVolume *> hosted;
+            for (ModelVolume *v : object.volumes)
+                if (v->painted_modifier_host == original.id())
+                    hosted.push_back(v);
+            added->set_new_unique_id();
+            for (ModelVolume *v : hosted)
+                v->painted_modifier_host = original.id();
+            copied_ids[original.id()] = added->id();
+            added_volumes.push_back(added);
+
             Geometry::Transformation trafo = original.get_transformation();
             trafo.set_offset(trafo.get_offset() + object_up * bottom);
             added->set_transformation(trafo);
             added->name = original.name + " (" + std::to_string(copy + 1) + ")";
         }
+        // The copied painted modifiers go on the copied parts.
+        for (ModelVolume *added : added_volumes)
+            if (const auto it = copied_ids.find(added->painted_modifier_host); it != copied_ids.end())
+                added->painted_modifier_host = it->second;
     }
     // Each copy keeps its top and bottom surfaces against the separators rather than filling into them.
     object.config.set_key_value("interface_shells", new ConfigOptionBool(true));
