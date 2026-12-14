@@ -548,6 +548,9 @@ public:
     void fix_all_through_cgal(bool all_plates);
     void fix_through_cgal(const std::vector<int> &obj_idxs, const std::vector<int> &vol_idxs);
     void simplify();
+    // Right-click > Stack Copies: asks how, then stacks copies of the selected object on separators of another filament.
+    void stack_copies();
+    bool can_stack_copies() const;
     void smooth_mesh();
     void update_item_error_icon(const int obj_idx, int vol_idx) const ;
 

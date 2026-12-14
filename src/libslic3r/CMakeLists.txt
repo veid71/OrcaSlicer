@@ -517,6 +517,8 @@ set(lisbslic3r_sources
     SlicingAdaptive.hpp
     Slicing.cpp
     Slicing.hpp
+    StackCopies.cpp
+    StackCopies.hpp
     SourceDateEpoch.cpp
     SourceDateEpoch.hpp
     Support/BeltFloorContext.cpp

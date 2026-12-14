@@ -25,6 +25,8 @@
 #include "format.hpp"
 #include "NotificationManager.hpp"
 #include "MsgDialog.hpp"
+#include "StackCopiesDialog.hpp"
+#include "libslic3r/StackCopies.hpp"
 #include "Widgets/ProgressDialog.hpp"
 #include "SingleChoiceDialog.hpp"
 #include "StepMeshDialog.hpp"
@@ -6801,6 +6803,82 @@ void ObjectList::simplify()
         gizmos_mgr.open_gizmo(GLGizmosManager::EType::Simplify);
     }
     gizmos_mgr.open_gizmo(GLGizmosManager::EType::Simplify);
+}
+
+bool ObjectList::can_stack_copies() const
+{
+    const PresetBundle *bundle = wxGetApp().preset_bundle;
+    return get_selected_obj_idx() >= 0 && bundle != nullptr && bundle->filament_presets.size() >= 2;
+}
+
+void ObjectList::stack_copies()
+{
+    const int obj_idx = get_selected_obj_idx();
+    if (obj_idx < 0 || !can_stack_copies())
+        return;
+    ModelObject        *object = (*m_objects)[obj_idx];
+    const PresetBundle &bundle = *wxGetApp().preset_bundle;
+
+    const DynamicPrintConfig &print_config = bundle.prints.get_edited_preset().config;
+    const double layer_height       = object->config.has("layer_height") ? object->config.get().opt_float("layer_height") :
+                                                                           print_config.opt_float("layer_height");
+    const double first_layer_height = print_config.opt_float("initial_layer_print_height");
+    const DynamicPrintConfig &printer_config = bundle.printers.get_edited_preset().config;
+    const double printable_height = printer_config.has("printable_height") ? printer_config.opt_float("printable_height") : 0.;
+
+    // The separator filament offered first: one of another type than the object's, PETG where there is one
+    std::vector<wxString>    names;
+    std::vector<std::string> types;
+    for (const std::string &name : bundle.filament_presets) {
+        names.push_back(from_u8(name));
+        const Preset *preset = bundle.filaments.find_preset(name, false);
+        types.push_back(preset != nullptr && preset->config.has("filament_type") ? preset->config.opt_string("filament_type", 0u) : std::string());
+    }
+    const int    object_filament = object->config.has("extruder") && object->config.extruder() > 0 ? object->config.extruder() : 1;
+    const size_t object_idx      = size_t(std::min<int>(object_filament, int(types.size())) - 1);
+    unsigned     separator       = object_idx == 0 ? 2 : 1;
+    for (size_t idx = 0; idx < types.size(); ++idx)
+        if (idx != object_idx && types[idx] != types[object_idx] && (separator == (object_idx == 0 ? 2u : 1u) || types[idx] == "PETG")) {
+            separator = unsigned(idx + 1);
+            if (types[idx] == "PETG")
+                break;
+        }
+
+    StackCopiesDialog dlg(wxGetApp().mainframe, object->instance_bounding_box(0).size().z(), layer_height, first_layer_height,
+                          printable_height, names, separator);
+    if (dlg.ShowModal() != wxID_OK)
+        return;
+
+    take_snapshot(_u8L("Stack copies"));
+    const StackCopiesResult result = stack_object_copies(*object, dlg.params());
+    switch (result.status) {
+    case StackCopiesResult::Status::Stacked: break;
+    case StackCopiesResult::Status::CustomLayering:
+        MessageDialog(wxGetApp().mainframe, _L("This object uses a variable layer height or layer ranges, so the copies can't be lined up with its layers. Remove them, then stack the copies."),
+                      _L("Stack Copies"), wxOK | wxICON_WARNING).ShowModal();
+        return;
+    case StackCopiesResult::Status::MixedInstances:
+        MessageDialog(wxGetApp().mainframe, _L("The instances of this object are turned or scaled differently, so its copies can't be stacked above all of them. Make the instances separate objects first."),
+                      _L("Stack Copies"), wxOK | wxICON_WARNING).ShowModal();
+        return;
+    default:
+        MessageDialog(wxGetApp().mainframe, _L("This object can't be stacked: it has no part at least one layer high."), _L("Stack Copies"),
+                      wxOK | wxICON_WARNING).ShowModal();
+        return;
+    }
+
+    object->ensure_on_bed();
+    add_volumes_to_object_in_list(size_t(obj_idx));
+    if (wxDataViewItem obj_item = m_objects_model->GetItemById(obj_idx))
+        add_settings_item(obj_item, &object->config.get());
+    changed_object(obj_idx);
+    notify_instance_updated(obj_idx);
+    update_info_items(obj_idx);
+    wxGetApp().plater()->update();
+
+    if (!result.flat)
+        MessageDialog(wxGetApp().mainframe, _L("The top of this object is smaller than its bottom, so the copies above it overhang their separators. They may need supports."),
+                      _L("Stack Copies"), wxOK | wxICON_INFORMATION).ShowModal();
 }
 
 void GUI::ObjectList::smooth_mesh()

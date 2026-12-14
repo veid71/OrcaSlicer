@@ -12,6 +12,7 @@
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/TriangleSelector.hpp"
 #include "libslic3r/MultiMaterialSegmentation.hpp"
+#include "libslic3r/StackCopies.hpp"
 
 #include "test_helpers.hpp"
 #include "test_utils.hpp"
@@ -2955,4 +2956,52 @@ TEST_CASE("Each filament's walls keep their own max volumetric speed", "[MultiFi
     const size_t      at  = gcode.find(tag);
     REQUIRE(at != std::string::npos);
     CHECK_THAT(std::stod(gcode.substr(at + tag.size())), Catch::Matchers::WithinRel(2.0, 0.01));
+}
+
+TEST_CASE("Stacked copies print their separators in the separator filament only", "[MultiFilament][StackCopies]")
+{
+    // Three 4 mm boxes on 0.2 mm layers: separators of 2 layers at 4.0-4.4 and 8.4-8.8, the copies around them.
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.apply(Test::multifilament_config(2, {
+        { "layer_height",               0.2 },
+        { "initial_layer_print_height", 0.2 },
+        { "enable_prime_tower",         false },
+        { "skirt_loops",                0 },
+        { "brim_type",                  "no_brim" },
+    }));
+    Model model;
+    Print print;
+    Test::init_print({ TriangleMesh(its_make_cube(20., 20., 4.)) }, print, model, config);
+    StackCopiesParams params;
+    params.copies             = 3;
+    params.separator_filament = 2;
+    params.separator_layers   = 2;
+    params.layer_height       = 0.2;
+    params.first_layer_height = 0.2;
+    REQUIRE(stack_object_copies(*model.objects.front(), params).status == StackCopiesResult::Status::Stacked);
+    print.apply(model, config);
+    print.validate();
+    const std::string gcode = Test::gcode(print);
+
+    std::map<int, std::set<double>> z_by_tool;
+    int                             tool = 0;
+    GCodeReader                     reader;
+    reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string cmd(line.cmd());
+        if (cmd.size() >= 2 && cmd[0] == 'T' && std::isdigit(static_cast<unsigned char>(cmd[1])))
+            tool = std::stoi(cmd.substr(1));
+        else if (line.extruding(self) && line.dist_XY(self) > 0.)
+            z_by_tool[tool].insert(std::round(double(self.z()) * 1000.) / 1000.);
+    });
+    // The separator filament prints the separator layers and nothing else.
+    CHECK(z_by_tool[1] == std::set<double>{ 4.2, 4.4, 8.6, 8.8 });
+    // The object's filament prints every copy's first and last layer, and no separator layer.
+    for (const double z : { 0.2, 4.0, 4.6, 8.4, 9.0, 12.8 }) {
+        INFO("z " << z);
+        CHECK(z_by_tool[0].count(z) == 1);
+    }
+    for (const double z : z_by_tool[1]) {
+        INFO("z " << z);
+        CHECK(z_by_tool[0].count(z) == 0);
+    }
 }

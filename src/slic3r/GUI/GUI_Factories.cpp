@@ -1813,6 +1813,7 @@ void MenuFactory::create_extra_object_menu()
     // Object Align/Distribute
     append_menu_item_align_distribute(&m_object_menu);
     append_menu_item_modify(&m_object_menu, false /*multi_selection*/, true /*splittable*/, true /*mesh*/, true /*mesh_boolean*/);
+    append_menu_item_stack_copies(&m_object_menu);
     m_object_geometry_pos = m_object_menu.GetMenuItemCount(); // pos for property related items
     // Delete
     m_object_menu.AppendSeparator();
@@ -2473,6 +2474,14 @@ void MenuFactory::append_menu_item_clone(wxMenu* menu)
             return true;
         }, m_parent);
     show_shortcut_key(m_parent, item, Shortcut::CloneSelected);
+}
+
+void MenuFactory::append_menu_item_stack_copies(wxMenu* menu)
+{
+    append_menu_item(menu, wxID_ANY, _L("Stack Copies") + dots,
+        _L("Print copies of the object on top of each other, separated by layers of another filament"),
+        [](wxCommandEvent&) { obj_list()->stack_copies(); }, "", menu,
+        []() { return obj_list()->can_stack_copies(); }, m_parent);
 }
 
 void MenuFactory::append_menu_item_simplify(wxMenu* menu)
